@@ -456,8 +456,28 @@
     }
   }
 
+  const SUMMARY_REDIRECT_MS = 30000;
+  let summaryRedirectTimer = null;
+
+  function goHome() {
+    if (summaryRedirectTimer) {
+      clearTimeout(summaryRedirectTimer);
+      summaryRedirectTimer = null;
+    }
+    localStorage.removeItem(SUMMARY_KEY);
+    nameInput.selectedIndex = 0;
+    phoneInput.value = "";
+    unlistedNameInput.value = "";
+    unlistedRateInput.value = "";
+    unlistedFields.hidden = true;
+    phoneHint.hidden = false;
+    showScreen("signin");
+  }
+
   function renderSummary(summary) {
     showScreen("summary");
+    if (summaryRedirectTimer) clearTimeout(summaryRedirectTimer);
+    summaryRedirectTimer = setTimeout(goHome, SUMMARY_REDIRECT_MS);
     document.getElementById("summary-hours").textContent = `${summary.hours} hrs`;
     document.getElementById("summary-signin").textContent = formatDateTime(
       summary.signedInAt
@@ -490,16 +510,7 @@
     });
   }
 
-  document.getElementById("btn-done").addEventListener("click", () => {
-    localStorage.removeItem(SUMMARY_KEY);
-    nameInput.selectedIndex = 0;
-    phoneInput.value = "";
-    unlistedNameInput.value = "";
-    unlistedRateInput.value = "";
-    unlistedFields.hidden = true;
-    phoneHint.hidden = false;
-    showScreen("signin");
-  });
+  document.getElementById("btn-done").addEventListener("click", goHome);
 
   // ---- Resume state on load ----
 
