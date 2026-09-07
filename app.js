@@ -41,20 +41,6 @@
     return hour < midpoint ? "morning" : "afternoon";
   }
 
-  function buildChecklist(shift) {
-    const general = window.CARETAKER_CHECKLISTS.general.map((text) => ({
-      text,
-      group: "General",
-      checked: false,
-    }));
-    const shiftItems = window.CARETAKER_CHECKLISTS[shift].map((text) => ({
-      text,
-      group: shift === "morning" ? "Morning" : "Afternoon",
-      checked: false,
-    }));
-    return [...shiftItems, ...general];
-  }
-
   function saveSession(session) {
     localStorage.setItem(SESSION_KEY, JSON.stringify(session));
   }
@@ -211,7 +197,6 @@
 
     const shift = detectShift();
     const signedInAt = new Date().toISOString();
-    const checklist = buildChecklist(shift);
 
     const btn = document.getElementById("btn-signin");
     btn.disabled = true;
@@ -224,7 +209,6 @@
           rate,
           shift,
           signed_in_at: signedInAt,
-          checklist,
         })
         .select()
         .single();
@@ -249,7 +233,6 @@
         phone,
         shift,
         signedInAt,
-        checklist,
       };
       saveSession(session);
       renderActive(session);
@@ -266,20 +249,7 @@
 
   let timerInterval = null;
 
-  const bmCheckbox = document.getElementById("bm");
-  const ateSelect = document.getElementById("ate");
   const notesInput = document.getElementById("notes");
-
-  function resetEndOfShiftFields() {
-    bmCheckbox.checked = false;
-    document.getElementById("bm-row").classList.remove("checked");
-    ateSelect.value = "";
-    notesInput.value = "";
-  }
-
-  bmCheckbox.addEventListener("change", () => {
-    document.getElementById("bm-row").classList.toggle("checked", bmCheckbox.checked);
-  });
 
   function renderActive(session) {
     showScreen("active");
@@ -288,8 +258,7 @@
     ).textContent = `${displayName(session.name)} · ${session.phone}`;
     document.getElementById("shift-label").textContent = `${session.shift} shift`;
 
-    resetEndOfShiftFields();
-    renderChecklist(session);
+    notesInput.value = "";
 
     if (timerInterval) clearInterval(timerInterval);
     const tick = () => {
@@ -300,61 +269,6 @@
     };
     tick();
     timerInterval = setInterval(tick, 1000);
-  }
-
-  function renderChecklist(session) {
-    const container = document.getElementById("checklist-container");
-    container.innerHTML = "";
-
-    const groups = [];
-    session.checklist.forEach((item) => {
-      let group = groups.find((g) => g.name === item.group);
-      if (!group) {
-        group = { name: item.group, items: [] };
-        groups.push(group);
-      }
-      group.items.push(item);
-    });
-
-    groups.forEach((group) => {
-      const groupEl = document.createElement("div");
-      groupEl.className = "checklist-group";
-      const heading = document.createElement("h2");
-      heading.textContent = group.name;
-      groupEl.appendChild(heading);
-
-      group.items.forEach((item) => {
-        const globalIndex = session.checklist.indexOf(item);
-        const row = document.createElement("div");
-        row.className = "checklist-item" + (item.checked ? " checked" : "");
-
-        const checkbox = document.createElement("input");
-        checkbox.type = "checkbox";
-        checkbox.id = `chk-${globalIndex}`;
-        checkbox.checked = item.checked;
-        checkbox.addEventListener("change", () => {
-          item.checked = checkbox.checked;
-          row.classList.toggle("checked", item.checked);
-          saveSession(session);
-          // Best-effort sync of in-progress checklist; ignore failures.
-          supabase
-            .from("checkins")
-            .update({ checklist: session.checklist })
-            .eq("id", session.id)
-            .then(() => {});
-        });
-
-        const label = document.createElement("label");
-        label.htmlFor = checkbox.id;
-        label.textContent = item.text;
-
-        row.appendChild(checkbox);
-        row.appendChild(label);
-        groupEl.appendChild(row);
-      });
-
-      container.appendChild(groupEl);
-    });
   }
 
   // ---- Sign out (double confirm) ----
@@ -413,8 +327,6 @@
 
     const signedOutAt = new Date().toISOString();
     const activeError = document.getElementById("active-error");
-    const bowelMovement = bmCheckbox.checked;
-    const ate = ateSelect.value || null;
     const notes = notesInput.value.trim() || null;
 
     try {
@@ -422,9 +334,6 @@
         .from("checkins")
         .update({
           signed_out_at: signedOutAt,
-          checklist: session.checklist,
-          bowel_movement: bowelMovement,
-          ate,
           notes,
         })
         .eq("id", session.id);
@@ -440,9 +349,6 @@
         hours: hours.toFixed(2),
         signedInAt: session.signedInAt,
         signedOutAt,
-        checklist: session.checklist,
-        bowelMovement,
-        ate,
         notes,
       };
       localStorage.setItem(SUMMARY_KEY, JSON.stringify(summary));
@@ -485,12 +391,6 @@
     document.getElementById("summary-signout").textContent = formatDateTime(
       summary.signedOutAt
     );
-    document.getElementById("summary-bm").textContent = summary.bowelMovement
-      ? "Yes"
-      : "No";
-    document.getElementById("summary-ate").textContent = summary.ate
-      ? summary.ate[0].toUpperCase() + summary.ate.slice(1)
-      : "Not specified";
 
     const notesGroup = document.getElementById("summary-notes-group");
     if (summary.notes) {
@@ -499,15 +399,6 @@
     } else {
       notesGroup.hidden = true;
     }
-
-    const container = document.getElementById("summary-checklist");
-    container.innerHTML = "";
-    summary.checklist.forEach((item) => {
-      const row = document.createElement("div");
-      row.className = "checklist-item" + (item.checked ? " checked" : "");
-      row.textContent = (item.checked ? "☑ " : "☐ ") + item.text;
-      container.appendChild(row);
-    });
   }
 
   document.getElementById("btn-done").addEventListener("click", goHome);
