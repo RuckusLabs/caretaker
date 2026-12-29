@@ -4,7 +4,7 @@ self.addEventListener('push', (event) => {
     self.registration.showNotification('Caretaker', {
       body,
       data: { notice },
-      icon: new URL('./cats-192.png', self.registration.scope).href,
+      icon: new URL('./cats-192.png?v=cats2', self.registration.scope).href,
     }),
   );
 });

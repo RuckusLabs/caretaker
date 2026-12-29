@@ -385,7 +385,7 @@ main > .care-loading {
 }
 .picture,
 .banner {
-  background: #f4c385 url(./elsie.webp) 50% 50% / cover no-repeat;
+  background: #f4c385 url(./elsie.webp?v=cats2) 50% 50% / cover no-repeat;
 }
 .picture {
   aspect-ratio: 4/5;
