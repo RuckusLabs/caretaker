@@ -12,6 +12,16 @@ Caretaker runs one household on Arizona time. The web interface is a progressive
 4. Tapping a task records server time. Tapping it again clears it while the shift is open. Bath, bed sheets and cat litter can be logged as needed. By default, baths are due on Sunday and Wednesday, and sheet changes on Monday and Wednesday. At clock-in, one popup lists any of these scheduled tasks still due. Earlier completions that day count toward the checklist and keep the original caregiver’s name and timestamp. Their latest completion times appear under **Household** along with shared supply levels and a grocery list. An incomplete checklist never prevents clock-out.
 5. Under **Checklists → Care reminders**, select the days for each task or clear all days to make it optional. Changes to the reminders and shift checklists apply at the next clock-in. **Hours & pay** uses the rate stored at clock-in and rounds each shift to the nearest hour, with exactly 30 minutes rounded down.
 
+## Daily review and location
+
+Choose **Calendar → Day** or **View full day** on a selected date. Each shift shows its scheduled hours, actual times, notes, unfinished tasks and completed items. The arrows step through adjacent days.
+
+Under **Home location**, an admin enters a private pin or uses their current location while on site, then sets a radius in miles. At clock-in and clock-out the caregiver can explicitly share a single device reading or continue without one. Clock times are recorded independently of location permission, accuracy and network delays collecting that reading. There is no continuous location monitoring.
+
+The admin can tap the result beneath a clock time to see distance, radius, reported accuracy and coordinates. A reading whose accuracy overlaps the boundary is uncertain. An in-range reading indicates proximity. It cannot prove someone is inside the home. Missing readings, denied permission and admin clock-outs are labeled separately. The first home setup compares any existing unclassified readings. Later changes preserve previous results.
+
+Exact coordinates stay with the shift in the private database and its backups. Only the admin can retrieve them from the app. They are excluded from calendar summaries, payroll reports, notifications and email.
+
 ## Notifications
 
 Open the bell on a personal device to enable Web Push. On iPhone or iPad, first add the site to the Home Screen and open it from there. Notifications stay enabled after sign-out until disabled. A caregiver gets assignment changes, a reminder 15 minutes before a planned shift and a clock-out reminder at its end. If still clocked in 15 minutes after the end, the caregiver gets one follow-up. Unscheduled shifts use the default end time. These reminders never clock anyone out automatically.

@@ -21,6 +21,7 @@ import {
   ask,
   taskList,
   requiredTask,
+  getPosition,
   timeFields,
   addDay,
 } from './common.js';
@@ -79,7 +80,56 @@ function events() {
       .map((s) => ({ name: s.name, user: s.user, day: s.day, kind: s.kind, record: s })),
   ].filter((e) => !ui.filter || e.user === ui.filter);
 }
-function daily(e) {
+
+const locations = {
+  inside: ['In range', 'good'],
+  outside: ['Out of range', 'bad'],
+  uncertain: ['Uncertain', 'attention'],
+  saved: ['Pin needed', 'attention'],
+  pending: ['Checking…', ''],
+  admin: ['Admin entry', ''],
+  denied: ['Denied', 'attention'],
+  skipped: ['Not shared', ''],
+  unavailable: ['Unavailable', 'attention'],
+  timeout: ['Timed out', 'attention'],
+  unknown: ['No reading', ''],
+};
+const distanceText = (ft) =>
+  ft >= 528 ? Number((ft / 5280).toFixed(2)) + ' mi' : Math.round(ft).toLocaleString('en-US') + ' ft';
+function punchTime(s, phase) {
+  const stamp = phase === 'in' ? s.entered : s.exited;
+  const status = s.locations?.[phase] || 'unknown';
+  const [label, tone] = locations[status];
+  const place = `<span class="row check-place ${tone}">${icon('map-pin')}${label}</span>`;
+  const linked = ['inside', 'outside', 'uncertain', 'saved'].includes(status);
+  return `<div><small>Clock ${phase}</small><b>${stamp ? time(stamp) : '—'}</b>
+  ${stamp ? (linked ? `<button class="place-link" data-action="locationDetails" data-id="${s.id}" data-value="${phase}" aria-label="Clock ${phase} location, ${label}">${place}</button>` : place) : '<small>Still on shift</small>'}</div>`;
+}
+function shiftStatus(e) {
+  const s = e.record;
+  const now = ui.data.now;
+  const at = (hhmm) => Date.parse(e.day + 'T' + hhmm + ':00-07:00');
+  if (s?.exited) return ['Clocked out', 'good'];
+  if (s) {
+    const due = at(e.end || ui.data.windows[e.kind].end) + 900000;
+    return now >= due && s.entered < due ? ['Clock-out due', 'attention'] : ['On shift', 'good'];
+  }
+  if (now >= at(e.start) + 1800000) return ['Missed check-in', 'bad'];
+  if (now >= at(e.start)) return ['Awaiting check-in', 'attention'];
+  return ['Scheduled', ''];
+}
+const eventKey = (e) => (e.id ? 'plan-' + e.id : 'shift-' + e.record.id);
+export function refreshShiftLabels() {
+  const byKey = new Map(events().map((e) => [eventKey(e), e]));
+  for (const el of document.querySelectorAll('[data-shift-status]')) {
+    const event = byKey.get(el.dataset.shiftStatus);
+    if (!event) continue;
+    const [label, tone] = shiftStatus(event);
+    el.className = 'shift-status ' + tone;
+    el.textContent = label;
+  }
+}
+function daily(e, full = false) {
   const s = e.record;
   const items = s
     ? s.tasks
@@ -92,21 +142,57 @@ function daily(e) {
         })),
       ];
   const checklist = items.filter(requiredTask);
-  return `<article class="day-plan">
-    <div class="row between"><strong>${esc(s?.name || e.name)}</strong>${shiftTag(e.kind)}</div>
-    <small>${e.id ? 'Scheduled ' + range(e) : 'Unscheduled'}</small>
-    ${e.series ? `<small class="repeat-caption">${icon('repeat')} Weekly · ${daysText([...e.weekdays].map(Number))}</small>` : ''}
-    ${
-      s
-        ? `<p class="actual">${icon('clock-3')}${time(s.entered)} – ${s.exited ? time(s.exited) : 'In progress'}</p>`
-        : `<button data-action="plan" data-id="${e.id}" class="text">${icon('pencil')} Edit shift</button>`
-    }
-    <details open><summary>${s ? checklist.filter((t) => t.done || t.covered).length + ' of ' + checklist.length + ' checked' : 'Planned checklist'}</summary>
-      ${taskList(items)}</details>
-    ${s?.notes ? `<p class="note"><b>Notes</b><br>${esc(s.notes)}</p>` : ''}
-    ${s && !s.exited ? `<button class="text" data-action="end" data-id="${s.id}">Clock out caregiver</button>` : ''}
+  const done = checklist.filter((t) => t.done || t.covered);
+  const todo = checklist
+    .filter((t) => !t.done && !t.covered)
+    .sort((a, b) => (b.scheduled || 0) - (a.scheduled || 0));
+  const extras = items.filter((t) => !requiredTask(t));
+  const taskSection = (title, tasks, style = '') =>
+    tasks.length
+      ? `<section class="task-section ${style}"><h4>${title} · ${tasks.length}</h4>${taskList(tasks)}</section>`
+      : '';
+  const [label, tone] = shiftStatus(e);
+  const name = esc(s?.name || e.name);
+  const timeRange = e.id ? range(e).replaceAll(':00', '') : 'Unscheduled';
+  const count = s ? `${done.length} of ${checklist.length} done` : `${checklist.length} tasks`;
+  const notes = s?.notes
+    ? `<div class="shift-note"><b>Shift notes</b><p class="note">${esc(s.notes)}</p></div>`
+    : '';
+  const details =
+    taskSection(s ? (s.exited ? 'Unfinished' : 'To do') : 'Planned', todo, s ? 'remaining' : '') +
+    taskSection(
+      'Completed',
+      done.sort((a, b) => (a.done || a.covered.done) - (b.done || b.covered.done)),
+    ) +
+    taskSection(
+      'Extra tasks logged',
+      extras.filter((t) => t.done),
+    ) +
+    (extras.some((t) => !t.done)
+      ? `<details class="optional-tasks"><summary>As needed</summary>${taskList(extras.filter((t) => !t.done))}</details>`
+      : '');
+  const recurring =
+    e.series && full
+      ? `<small class="repeat-caption">${icon('repeat')} Weekly · ${daysText([...e.weekdays].map(Number))}</small>`
+      : '';
+  const actions = !s
+    ? `<button class="text" data-action="plan" data-id="${e.id}">${icon('pencil')} Edit shift</button>`
+    : !s.exited
+      ? `<button class="text" data-action="end" data-id="${s.id}">Clock out caregiver</button>`
+      : '';
+  return `<article class="day-plan ${full ? 'card full-shift' : 'brief-shift'}">
+    <div class="row between shift-label">${shiftTag(e.kind)}<span data-shift-status="${eventKey(e)}" class="shift-status ${tone}">${label}</span></div>
+    <div class="shift-person row between"><h3>${name}</h3><span>${timeRange}</span></div>
+    ${recurring}
+    ${s ? `<div class="punches">${punchTime(s, 'in')}${punchTime(s, 'out')}</div>` : ''}
+    ${s?.exited ? `<small class="worked">Time worked · ${duration(s.exited - s.entered)}</small>` : ''}
+    <div class="row between task-meter"><b>${s ? 'Checklist' : 'Planned checklist'}</b><span>${count}</span></div>
+    ${s ? `<progress aria-label="Checklist progress" value="${done.length}" max="${checklist.length}"></progress>` : ''}
+    ${full ? notes + details : `<details class="shift-details"><summary>Tasks${s?.notes ? ' & notes' : ''}</summary>${notes}${details}</details>`}
+    ${actions}
   </article>`;
 }
+
 function calendar() {
   const d = ui.data;
   const list = events(),
@@ -127,46 +213,63 @@ function calendar() {
         .join('')}
       ${entries.length > 3 ? `<small>+${entries.length - 3}</small>` : ''}</div></button>`;
   }).join('');
-  const weekly = ui.calendarView === 'week';
+  const unit = ui.calendarView || 'month';
+  const weekly = unit === 'week';
+  const dayMode = unit === 'day';
   const firstDay = addDay(ui.day, -dow(ui.day));
   const shortDate = (day) => dayLabel(day, { month: 'short', day: 'numeric' });
-  const label = weekly
-    ? shortDate(firstDay) + ' – ' + shortDate(addDay(firstDay, 6))
-    : dayLabel(first, { month: 'long', year: 'numeric' });
-  const unit = weekly ? 'week' : 'month';
-  const selected = list.filter((e) => e.day === ui.day);
+  const label = dayMode
+    ? dayLabel(ui.day)
+    : weekly
+      ? shortDate(firstDay) + ' – ' + shortDate(addDay(firstDay, 6))
+      : dayLabel(first, { month: 'long', year: 'numeric' });
+  const selected = list
+    .filter((e) => e.day === ui.day)
+    .sort((a, b) => (a.start || d.windows[a.kind].start).localeCompare(b.start || d.windows[b.kind].start));
+  const headline = page(
+    'Shift calendar',
+    `<div class="row schedule-actions">
+    <button class="secondary" data-action="home">${icon('map-pin')}${d.hasHome ? 'Home location' : 'Set home location'}</button>
+    ${d.people.length ? `<button class="primary" data-action="plan">${icon('plus')} Add shift</button>` : addPerson}</div>`,
+  );
+  const controls = `<div class="calendar-controls row between"><div class="view-switch" role="group" aria-label="Calendar view">
+    ${['month', 'week', 'day'].map((v) => `<button data-action="calendarView" data-value="${v}" aria-pressed="${unit === v}">${cap(v)}</button>`).join('')}</div>
+    <select id="filter" aria-label="Filter by caregiver"><option value="0">All caregivers</option>${options(d.people, ui.filter)}</select></div>
+    <div class="calendar-bar row between"><div class="row"><button class="secondary round" aria-label="Previous ${unit}" data-action="month" data-value="-1">${icon('chevron-left')}</button>
+    <h2>${label}</h2>
+    <button class="secondary round" aria-label="Next ${unit}" data-action="month" data-value="1">${icon('chevron-right')}</button></div>
+    <button class="secondary" data-action="day" data-value="${d.day}">Today</button></div>`;
+  const emptyDay = empty(
+    d.people.length ? 'No shifts for this day.' : 'Add a caregiver to schedule the first shift.',
+  );
+  const open = d.open
+    .filter((s) => s.day !== ui.day && (!ui.filter || ui.filter === s.user))
+    .map(
+      (s) =>
+        `<button class="secondary open-shift" data-action="day" data-value="${s.day}">${esc(s.name)} · On shift since ${shortDay(s.day)} ${icon('arrow-right')}</button>`,
+    )
+    .join('');
+  if (dayMode)
+    return (
+      headline +
+      `<section class="card day-controls">${controls}<small>Arizona time · ${selected.length} shift${selected.length === 1 ? '' : 's'}</small></section>
+    <div class="day-cards">${selected.map((e) => daily(e, true)).join('') || emptyDay}</div>${open}`
+    );
   return (
-    page(
-      'Shift calendar',
-      d.people.length
-        ? `<button class="primary" data-action="plan">${icon('plus')} Add shift</button>`
-        : addPerson,
-    ) +
+    headline +
     `<div class="columns calendar-layout"><section class="card month">
-      <div class="calendar-controls row between"><div class="view-switch" role="group" aria-label="Calendar view">
-      <button data-action="calendarView" data-value="month" aria-pressed="${!weekly}">Month</button>
-      <button data-action="calendarView" data-value="week" aria-pressed="${weekly}">Week</button></div>
-      <select id="filter" aria-label="Filter by caregiver"><option value="0">All caregivers</option>${options(d.people, ui.filter)}</select></div>
-      <div class="calendar-bar row between"><div class="row"><button class="secondary round" aria-label="Previous ${unit}" data-action="month" data-value="-1">${icon('chevron-left')}</button>
-        <h2>${label}</h2>
-        <button class="secondary round" aria-label="Next ${unit}" data-action="month" data-value="1">${icon('chevron-right')}</button></div>
-        <button class="secondary" data-action="day" data-value="${d.day}">Today</button>
-      </div>
-      ${weekly ? weekTable(list, firstDay) : `<div class="calendar">${['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((n) => `<div class="dow">${n}</div>`).join('')}${cells}</div>`}
-      <div class="legend row">${weekly ? '' : shiftTag('morning') + shiftTag('evening')}<small>Arizona time</small></div>
-    </section><div class="stack"><section class="card day-panel"><h2>${dayLabel(ui.day)}</h2>
-      ${selected.map(daily).join('') || empty(d.people.length ? 'No shifts for this day.' : 'Add a caregiver to schedule the first shift.')}
-      ${d.people.length ? `<button data-action="plan" class="secondary wide">${icon('calendar-plus')} Schedule a shift</button>` : addPerson}</section>
-      ${d.open
-        .filter((s) => s.day !== ui.day)
-        .map(
-          (s) =>
-            `<button class="secondary" data-action="day" data-value="${s.day}">${esc(s.name)} · On shift since ${shortDay(s.day)} ${icon('arrow-right')}</button>`,
-        )
-        .join('')}
-    </div></div>`
+    ${controls}
+    ${weekly ? weekTable(list, firstDay) : `<div class="calendar">${['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((n) => `<div class="dow">${n}</div>`).join('')}${cells}</div>`}
+    <div class="legend row">${weekly ? '' : shiftTag('morning') + shiftTag('evening')}<small>Arizona time</small></div>
+    </section><div class="stack"><section class="card day-panel">
+      <h2>${dayLabel(ui.day)}</h2>
+      <button class="text full-day" data-action="calendarView" data-value="day">View full day ${icon('arrow-right')}</button>
+      ${selected.map((e) => daily(e)).join('') || emptyDay}
+      ${d.people.length ? `<button data-action="plan" class="secondary wide">${icon('calendar-plus')} Schedule a shift</button>` : addPerson}
+    </section>${open}</div></div>`
   );
 }
+
 function team() {
   return (
     page('Caregivers', addPerson) +
@@ -309,12 +412,17 @@ document.addEventListener('change', (e) => {
   }
 });
 Object.assign(ui.actions, {
-  day: ({ value }) => selectDay(value),
+  async day({ value }) {
+    await selectDay(value);
+    if (window.matchMedia('(max-width: 900px)').matches) $('.day-panel')?.scrollIntoView({ block: 'start' });
+  },
   calendarView({ value }) {
     ui.calendarView = value;
     ui.redraw();
+    window.scrollTo(0, 0);
   },
   month({ value }) {
+    if (ui.calendarView === 'day') return selectDay(addDay(ui.day, Number(value)));
     if (ui.calendarView === 'week') return selectDay(addDay(ui.day, Number(value) * 7));
     const first = ui.month + '-01';
     const target = addDay(first, value === '1' ? 31 : -1);
@@ -467,3 +575,90 @@ Object.assign(ui.forms, {
     return loadReport();
   },
 });
+
+let pin;
+function pinValues() {
+  const form = $('dialog form[data-form="home"]');
+  return { latitude: form.elements.latitude.value, longitude: form.elements.longitude.value };
+}
+function accuracyLabel() {
+  const p = pinValues();
+  const same = Number(p.latitude) === pin.latitude && Number(p.longitude) === pin.longitude;
+  const accuracy = same ? pin.accuracy || 0 : 0;
+  $('#pin-accuracy').textContent = accuracy
+    ? 'Device accuracy ±' + distanceText(accuracy)
+    : 'Enter decimal coordinates or use your location while at the home.';
+  return accuracy;
+}
+document.addEventListener('input', (e) => {
+  if (e.target.form?.dataset.form === 'home' && ['latitude', 'longitude'].includes(e.target.name)) accuracyLabel();
+});
+Object.assign(ui.actions, {
+  async home() {
+    pin = await api('home', {});
+    modal(
+      'Home location',
+      `<form data-form="home">
+      <p>Check how close caregivers are when they clock in and out. Only the admin can see the saved coordinates.</p>
+      <button type="button" class="secondary wide" data-action="locate">${icon('locate-fixed')} Use my current location</button>
+      <div class="split">
+        <label>Latitude<input type="number" name="latitude" step="any" min="-90" max="90" required value="${pin.latitude ?? ''}"></label>
+        <label>Longitude<input type="number" name="longitude" step="any" min="-180" max="180" required value="${pin.longitude ?? ''}"></label>
+      </div>
+      <small id="pin-accuracy" role="status"></small>
+      <label>Radius in miles<input type="number" name="radius" min="0.01" max="25" step="0.01" value="${pin.radius ? Number((pin.radius / 5280).toFixed(2)) : 5}" required></label>
+      <small>When a reading overlaps the boundary, it’s marked uncertain. Changes apply to future checks.</small>
+      ${footer('Save location')}</form>`,
+    );
+    accuracyLabel();
+  },
+  async locate() {
+    const form = $('dialog form[data-form="home"]');
+    $('#pin-accuracy').textContent = 'Getting your location…';
+    const r = await getPosition();
+    if (!dialog.open || !form.isConnected) return;
+    if (r.error) {
+      accuracyLabel();
+      throw new Error('Couldn’t get a location. Check your browser permission or enter the coordinates.');
+    }
+    pin = { latitude: r.latitude, longitude: r.longitude, accuracy: Math.ceil(r.accuracy / 0.3048) };
+    form.elements.latitude.value = pin.latitude;
+    form.elements.longitude.value = pin.longitude;
+    accuracyLabel();
+  },
+  async locationDetails({ id, value }) {
+    const shift = ui.data.shifts.find((s) => s.id === Number(id));
+    const r = await api('location-details', { shift: shift.id, phase: value });
+    const [label, tone] = locations[r.status];
+    const coord = `${r.latitude.toFixed(6)}, ${r.longitude.toFixed(6)}`;
+    modal(
+      'Clock-' + value + ' location',
+      `<p>${esc(shift.name)} · ${shortDay(shift.day)} · ${time(value === 'in' ? shift.entered : shift.exited)}</p>
+    <div class="check-place row location-heading ${tone}">${icon('map-pin')} ${label}</div>
+    <dl class="position-info">
+      ${
+        r.distance === null
+          ? ''
+          : `<div><dt>Distance from home</dt><dd>${distanceText(r.distance)}</dd></div>
+      <div><dt>Radius at check</dt><dd>${distanceText(r.radius)}</dd></div>`
+      }
+      <div><dt>Phone accuracy</dt><dd>±${distanceText(r.accuracy)}</dd></div>
+      <div><dt>Coordinates</dt><dd>${coord}</dd></div>
+    </dl>
+    <small>${r.status === 'saved' ? 'Set the home location to compare this reading.' : r.status === 'uncertain' ? 'The accuracy range crosses the boundary.' : 'Location is an estimate from the caregiver’s device.'}</small>
+    <button class="secondary wide" data-action="close">Done</button>`,
+    );
+  },
+});
+ui.forms.home = async (b) => {
+  await ui.save(
+    'set-home',
+    {
+      latitude: Number(b.latitude),
+      longitude: Number(b.longitude),
+      accuracy: accuracyLabel(),
+      radius: Math.round(Number(b.radius) * 5280),
+    },
+    'Home location saved',
+  );
+};

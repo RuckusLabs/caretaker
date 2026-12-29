@@ -1,10 +1,12 @@
 import { check, field } from './auth.js';
 import { instant, optional, phoenix, supplies, templates, windows } from './store.js';
 
+import { locations } from './location.js';
 import { date, days, kind, offset, weekday, savePlan, ensureSchedule } from './schedule.js';
 
 export function care(store, alerts) {
   const { one, all, run, transaction } = store;
+  const location = locations(store);
   const routines = () => JSON.parse(one("SELECT value FROM settings WHERE key='routines'").value);
   const tasks = (id) => all('SELECT * FROM tasks WHERE shift=? ORDER BY id', id);
   // Show a same-day completion from another shift without assigning credit to the wrong caregiver.
@@ -81,6 +83,7 @@ export function care(store, alerts) {
         user.id,
       );
     } else {
+      status.hasHome = !!location.home();
       status.templates = templates(store);
       status.people = all(`SELECT id,name,phone,rate,password IS NOT NULL AS enrolled,expires
         FROM users WHERE admin=0 AND archived=0 ORDER BY name`);
@@ -94,6 +97,7 @@ export function care(store, alerts) {
       status.shifts = all('SELECT * FROM shifts WHERE day BETWEEN ? AND ? ORDER BY entered', from, to).map(
         (s) => ({
           ...s,
+          locations: location.summary(s, now),
           tasks: shiftTasks(s),
         }),
       );
@@ -128,6 +132,7 @@ export function care(store, alerts) {
       user.rate,
       now,
     ).lastInsertRowid;
+    location.begin(id, 'in', b.shareLocation);
     for (const title of templates(store)[b.kind]) run('INSERT INTO tasks(shift,title) VALUES(?,?)', id, title);
     const settings = routines();
     for (const [key, title] of Object.entries(optional))
@@ -141,6 +146,10 @@ export function care(store, alerts) {
     return { id };
   }
   function update(path, user, b) {
+    if (path === 'home' && user.admin) return location.home() || {};
+    if (path === 'set-home' && user.admin) return location.saveHome(b);
+    if (path === 'location-details' && user.admin) return location.details(b);
+    if (path === 'location' && !user.admin) return location.submit(user.id, b);
     if (path === 'routines' && user.admin) {
       const settings = { bath: days(b.bath, true), sheets: days(b.sheets, true) };
       run("UPDATE settings SET value=? WHERE key='routines'", JSON.stringify(settings));
@@ -249,7 +258,10 @@ export function care(store, alerts) {
         const exited = Date.now();
         const notes = b.notes ? field(b.notes, 3000) : '';
         if (b.urgent) check(notes, 'Enter a note for the urgent alert.');
-        run('UPDATE shifts SET notes=?,exited=? WHERE id=?', notes, exited, shift.id);
+        transaction(() => {
+          run('UPDATE shifts SET notes=?,exited=? WHERE id=?', notes, exited, shift.id);
+          location.begin(shift.id, 'out', b.shareLocation, user.admin);
+        });
         if (b.urgent && !user.admin)
           alerts.alertAdmin('urgent', 'Urgent shift note from ' + user.name + ' — ' + notes, 'shift-' + shift.id);
         return { entered: shift.entered, exited, kind: shift.kind };

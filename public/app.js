@@ -21,9 +21,10 @@ import {
   footer,
   shiftTag,
   requiredTask,
+  getPosition,
   empty,
 } from './common.js';
-import { admin, loadReport } from './admin.js';
+import { admin, loadReport, refreshShiftLabels } from './admin.js';
 
 const main = $('main');
 const header = $('header');
@@ -132,8 +133,12 @@ Object.assign(ui.forms, {
   async feedback(b) {
     await ui.save('feedback', b, b.category === 'normal' ? 'Feedback saved' : 'Admin alert queued');
   },
-  async finish(b) {
-    const result = await api('clock-out', { shift: ui.data.active.id, notes: b.notes.trim(), urgent: !!b.urgent });
+  async finish(b, share) {
+    const result = await punch(
+      'out',
+      { shift: ui.data.active.id, notes: b.notes.trim(), urgent: !!b.urgent },
+      share,
+    );
     dialog.close();
     await api('logout', {});
     clearInterval(timer);
@@ -141,7 +146,7 @@ Object.assign(ui.forms, {
     header.innerHTML = brand;
     main.innerHTML = `<section class="card summary"><div class="circle">${icon('check')}</div><h1>Shift complete</h1>
       <p>${cap(result.kind)} shift · ${time(result.entered)} – ${time(result.exited)}</p>
-      <h2>${duration(result.exited - result.entered)}</h2><a href="./" class="primary">Done</a></section>`;
+      <p>${result.receipt}</p><h2>${duration(result.exited - result.entered)}</h2><a href="./" class="primary">Done</a></section>`;
     setTimeout(() => location.replace('./'), 30000);
   },
 });
@@ -239,6 +244,39 @@ function schedule() {
         .join('') || empty('No shifts completed yet.')
     }</section></div>`;
 }
+function clockControls(phase) {
+  const start = phase === 'in';
+  const button = start ? 'type="button" data-action="start"' : 'type="submit"';
+  return `<div class="clock-controls">
+    <small>Share your location once with the admin to check how far you are from the home. Caretaker saves it with your shift. No background tracking.</small>
+    <button class="primary wide" ${button} data-share="yes">${icon('map-pin')} Clock ${phase} &amp; share location</button>
+    <button class="text wide" ${button} data-share="no">Clock ${phase} without location</button>
+    <small class="locating" role="status"></small>
+  </div>`;
+}
+async function punch(phase, body, share) {
+  const shareLocation = share === 'yes';
+  const progress = $('.clock-controls .locating');
+  const position = shareLocation ? getPosition() : null;
+  const result = await api('clock-' + phase, { ...body, shareLocation });
+  if (!position) return { ...result, receipt: 'Location not shared' };
+  progress.textContent = `Clocked ${phase}. Checking location…`;
+  let saved = false;
+  try {
+    const reading = await position;
+    const timeout = new AbortController();
+    const timer = setTimeout(() => timeout.abort(), 10000);
+    try {
+      ({ saved } = await api('location', { shift: result.id ?? body.shift, phase, ...reading }, timeout.signal));
+    } finally {
+      clearTimeout(timer);
+    }
+  } catch {
+    // The clock event is already saved. Do not prompt the caregiver to clock in or out again.
+  }
+  return { ...result, receipt: saved ? 'Location saved' : 'Location unavailable' };
+}
+
 function ready() {
   const d = ui.data,
     due = d.schedule.filter((p) => p.day === d.day && !p.entered);
@@ -254,7 +292,7 @@ function ready() {
           ${booked ? '<small>Scheduled</small>' : ''}</button>`;
         })
         .join('')}</div>
-    <button class="primary wide" data-action="start">${icon('clock-3')} Clock in</button>
+    ${clockControls('in')}
     </div></div><div class="card"><h2>Next shifts</h2>${plans(d.schedule.filter((p) => !p.entered).slice(0, 3))}</div>`;
 }
 
@@ -344,8 +382,12 @@ async function refresh(quiet = false) {
   if (ui.data?.user && ui.data.user.id !== data.user?.id) return location.reload();
   if (ui.data?.day !== data.day) choice = '';
   if (quiet && (busy || dialog.open || document.activeElement?.matches('input,textarea,select'))) return;
-  if (quiet && JSON.stringify({ ...data, now: 0, time: 0 }) === JSON.stringify({ ...ui.data, now: 0, time: 0 }))
+  if (quiet && JSON.stringify({ ...data, now: 0, time: 0 }) === JSON.stringify({ ...ui.data, now: 0, time: 0 })) {
+    ui.data.now = data.now;
+    ui.data.time = data.time;
+    if (ui.tab === 'calendar') refreshShiftLabels();
     return;
+  }
   ui.data = data;
   ui.day ||= data.day;
   ui.month ||= data.day?.slice(0, 7);
@@ -387,8 +429,10 @@ Object.assign(ui.actions, {
     choice = value;
     draw();
   },
-  start() {
-    return ui.save('clock-in', { kind: choice }, 'Clocked in');
+  async start({ share }) {
+    const { receipt } = await punch('in', { kind: choice }, share);
+    await refresh();
+    toast('Clocked in · ' + receipt);
   },
   check({ id }) {
     const s = ui.data.active;
@@ -413,7 +457,7 @@ Object.assign(ui.actions, {
       'Clock out?',
       `<form data-form="finish"><p>${count ? count + ' unfinished task' + (count === 1 ? '' : 's') + ' will stay unchecked. ' : ''}Your checklist will be saved and you’ll be signed out.</p>
       <label>Shift notes (optional)<textarea maxlength="3000" name="notes" rows="4" placeholder="Anything your admin should know?"></textarea></label>
-      <label class="row"><input type="checkbox" name="urgent">Urgent feedback · Alert the admin</label>${footer('Clock out')}</form>`,
+      <label class="row"><input type="checkbox" name="urgent">Urgent feedback · Alert the admin</label>${clockControls('out')}</form>`,
     );
   },
   stock({ value }) {
@@ -534,7 +578,7 @@ document.addEventListener('submit', (e) => {
   e.preventDefault();
   const form = e.target;
   const data = Object.fromEntries(new FormData(form));
-  handle(e.submitter, () => ui.forms[form.dataset.form](data));
+  handle(e.submitter, () => ui.forms[form.dataset.form](data, e.submitter?.dataset.share));
 });
 function poll() {
   if (

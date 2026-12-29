@@ -845,22 +845,6 @@ progress::-webkit-progress-value {
   font-size: 23px;
   line-height: 1.2;
 }
-.day-plan {
-  border-top: 1px solid var(--line);
-  margin-top: 18px;
-  padding-top: 18px;
-}
-.day-plan strong {
-  font-size: 18px;
-}
-.day-plan .actual {
-  display: flex;
-  gap: 7px;
-  align-items: center;
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--leaf);
-}
 details {
   margin-top: 12px;
 }
@@ -882,7 +866,8 @@ summary {
 .finished .icon {
   color: var(--leaf);
 }
-.day-panel > .primary {
+.day-panel > .primary,
+.day-panel > .wide {
   margin-top: 15px;
   width: 100%;
 }
@@ -1578,5 +1563,351 @@ input:read-only[type='date'] {
   }
   .days label span {
     font-size: 11px;
+  }
+}
+
+/* Clock events & daily review */
+.clock-controls {
+  margin-top: 20px;
+}
+.clock-controls .primary {
+  margin-top: 12px;
+}
+.clock-controls .text {
+  margin: 3px auto 0;
+  min-height: 40px;
+  font-size: 14px;
+  font-weight: 550;
+}
+.clock-controls .locating {
+  text-align: center;
+  color: var(--leaf);
+}
+.schedule-actions {
+  flex-wrap: wrap;
+}
+.schedule-actions .secondary {
+  min-height: 48px;
+}
+.day-controls {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  padding: 20px 24px;
+  gap: 4px 20px;
+}
+.day-controls .calendar-bar {
+  grid-column: 1;
+  grid-row: 1;
+  margin: 0;
+  justify-content: flex-start;
+}
+.day-controls .calendar-controls {
+  margin: 0;
+  grid-column: 2;
+  grid-row: 1/3;
+  gap: 16px;
+}
+.day-controls .calendar-controls select {
+  max-width: 184px;
+}
+.day-controls > small {
+  margin-left: 56px;
+}
+.day-cards {
+  display: grid;
+  margin-top: 20px;
+  gap: 20px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr));
+  align-items: start;
+}
+.day-panel > .wide {
+  min-height: 44px;
+  font-size: 15px;
+}
+.day-plan .row {
+  flex-wrap: wrap;
+}
+.brief-shift {
+  border-top: 1px solid var(--line);
+  padding: 17px 0;
+}
+.brief-shift:last-of-type {
+  padding-bottom: 4px;
+}
+.shift-person {
+  margin: 12px 0 0;
+  gap: 5px;
+}
+.shift-person > span {
+  color: var(--quiet);
+  font-weight: 550;
+  font-size: 14px;
+}
+.shift-person h3 {
+  margin: 0;
+  font-size: 21px;
+}
+.brief-shift .shift-person h3 {
+  font-size: 18px;
+}
+.shift-status,
+.check-place {
+  color: var(--quiet);
+  font-size: 13px;
+  font-weight: 620;
+}
+.shift-status::before {
+  content: '';
+  display: inline-block;
+  height: 7px;
+  width: 7px;
+  margin: 0 7px 1px 0;
+  background: currentColor;
+  border-radius: 50%;
+}
+.good {
+  color: var(--leaf);
+}
+.bad {
+  color: var(--red);
+}
+.attention {
+  color: var(--rust);
+}
+.punches {
+  margin-top: 13px;
+  background: var(--muted);
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  border-radius: 14px;
+  padding: 13px 0;
+}
+.punches > div {
+  padding: 0 16px;
+  min-width: 0;
+}
+.punches > div + div {
+  border-left: 1px solid var(--line);
+}
+.punches b {
+  font-size: 20px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.03em;
+}
+.punches small {
+  margin-top: 0;
+}
+.place-link {
+  text-align: left;
+  text-decoration: underline;
+  text-decoration-color: #99a59f;
+  text-underline-offset: 3px;
+}
+.check-place {
+  gap: 4px;
+  line-height: 1.5;
+}
+.check-place .icon {
+  width: 14px;
+  height: 14px;
+}
+.brief-shift .punches > div {
+  padding: 0 10px;
+}
+.brief-shift .punches b {
+  font-size: 17px;
+}
+.brief-shift .check-place {
+  font-size: 12px;
+}
+.worked {
+  margin-top: 9px;
+}
+.task-meter {
+  margin: 18px 0 4px;
+  font-size: 15px;
+}
+.task-meter span {
+  font-size: 14px;
+  color: var(--quiet);
+}
+.day-plan progress {
+  margin: 8px 0 10px;
+  height: 6px;
+}
+.shift-details,
+.optional-tasks {
+  margin-top: 10px;
+}
+.day-plan summary {
+  font-size: 14px;
+  color: var(--leaf);
+  font-weight: 600;
+  padding: 4px 0;
+}
+.task-section {
+  margin: 15px 0 8px;
+}
+.task-section h4 {
+  margin: 15px 0 2px;
+  color: var(--quiet);
+  font-size: 13px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.remaining h4,
+.remaining .task-line .icon {
+  color: var(--rust);
+}
+.full-shift .task-line {
+  font-size: 15px;
+  padding: 11px 0;
+}
+.full-shift .task-line .icon {
+  width: 17px;
+  height: 17px;
+}
+.day-plan .task-line small {
+  font-variant-numeric: tabular-nums;
+}
+.day-plan .task-line.finished small {
+  color: var(--leaf);
+}
+.shift-note {
+  background: var(--paper);
+  margin: 18px 0;
+  border-radius: 14px;
+  padding: 14px;
+  font-size: 15px;
+}
+.shift-note p {
+  margin: 4px 0 0;
+  color: var(--ink);
+}
+.full-shift > .text {
+  margin-top: 14px;
+}
+.open-shift {
+  margin-top: 18px;
+}
+.location-heading {
+  font-size: 18px;
+  gap: 8px;
+}
+.location-heading .icon {
+  width: 21px;
+  height: 21px;
+}
+.position-info > div {
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  justify-content: space-between;
+  font-size: 15px;
+}
+.position-info dt {
+  color: var(--quiet);
+}
+.position-info dd {
+  margin: 0;
+  font-weight: 620;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 1050px) {
+  .day-controls {
+    display: block;
+  }
+  .day-controls .calendar-controls {
+    margin-bottom: 18px;
+  }
+  .day-controls .calendar-bar {
+    justify-content: space-between;
+  }
+  .day-controls > small {
+    margin: 8px 0 0;
+  }
+}
+@media (max-width: 720px) {
+  .schedule-actions {
+    width: 100%;
+    gap: 8px;
+    justify-content: space-between;
+  }
+  .schedule-actions .secondary,
+  .schedule-actions .primary {
+    font-size: 14px;
+    padding: 10px 12px;
+    min-height: 44px;
+    gap: 6px;
+  }
+  .calendar-controls,
+  .day-controls .calendar-controls {
+    gap: 8px;
+  }
+  .view-switch button {
+    padding: 9px 10px;
+  }
+  .calendar-controls select,
+  .day-controls .calendar-controls select {
+    max-width: 42%;
+    min-width: 0;
+    flex: 1;
+  }
+  .day-controls {
+    padding: 14px;
+  }
+  .day-controls .calendar-bar {
+    flex-wrap: nowrap;
+    gap: 6px;
+  }
+  .day-controls .calendar-bar h2 {
+    font-size: 18px;
+    text-align: center;
+  }
+  .day-controls .calendar-bar .row {
+    flex: 1;
+  }
+  .day-controls > small {
+    text-align: center;
+  }
+  .day-cards {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+    margin-top: 16px;
+  }
+  .punches > div {
+    padding: 0 10px;
+  }
+  .punches b {
+    font-size: 18px;
+  }
+  .day-panel {
+    scroll-margin-top: 12px;
+  }
+  .clock-controls .primary {
+    font-size: 16px;
+    padding: 12px 8px;
+  }
+}
+@media (max-width: 380px) {
+  .view-switch button {
+    padding: 9px 7px;
+  }
+  .schedule-actions .secondary,
+  .schedule-actions .primary {
+    font-size: 13px;
+    padding: 8px;
+  }
+  .schedule-actions .icon {
+    width: 16px;
+  }
+  .punches b {
+    font-size: 16px;
+  }
+  .check-place {
+    font-size: 12px;
   }
 }

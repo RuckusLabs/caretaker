@@ -66,6 +66,11 @@ export function openStore(file) {
       entered INTEGER NOT NULL, exited INTEGER, notes TEXT DEFAULT '', reminded INTEGER DEFAULT 0
     );
     CREATE UNIQUE INDEX IF NOT EXISTS one_open ON shifts(user) WHERE exited IS NULL;
+    CREATE TABLE IF NOT EXISTS location_checks (
+      shift INTEGER NOT NULL REFERENCES shifts, phase TEXT NOT NULL CHECK(phase IN ('in','out')),
+      status TEXT NOT NULL, latitude REAL, longitude REAL, accuracy INTEGER,
+      distance INTEGER, radius INTEGER, received INTEGER, PRIMARY KEY(shift,phase)
+    );
     CREATE TABLE IF NOT EXISTS tasks (
       id INTEGER PRIMARY KEY, shift INTEGER NOT NULL REFERENCES shifts, title TEXT NOT NULL,
       activity TEXT, done INTEGER

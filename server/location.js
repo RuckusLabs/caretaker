@@ -1,0 +1,123 @@
+import { check } from './auth.js';
+
+const feetPerMeter = 1 / 0.3048;
+const deadline = 60000;
+const validPoint = (p) =>
+  Number.isFinite(p?.latitude) &&
+  Math.abs(p.latitude) <= 90 &&
+  Number.isFinite(p.longitude) &&
+  Math.abs(p.longitude) <= 180;
+
+function measure(point, home) {
+  if (!home) return { status: 'saved', distance: null, radius: null };
+  const rad = (degrees) => (degrees * Math.PI) / 180;
+  const a =
+    Math.sin(rad(point.latitude - home.latitude) / 2) ** 2 +
+    Math.cos(rad(home.latitude)) *
+      Math.cos(rad(point.latitude)) *
+      Math.sin(rad(point.longitude - home.longitude) / 2) ** 2;
+  const distance = 2 * 6371000 * Math.asin(Math.sqrt(Math.min(1, a))) * feetPerMeter;
+  const radius = home.radius;
+  // A reading that straddles the boundary does not establish which side it was on.
+  const error = point.accuracy + home.accuracy;
+  const status = distance + error <= radius ? 'inside' : distance - error > radius ? 'outside' : 'uncertain';
+  return { status, distance: Math.round(distance), radius };
+}
+
+export function locations(store) {
+  const { one, run, all, transaction } = store;
+  const home = () => JSON.parse(one("SELECT value FROM settings WHERE key='home'")?.value || 'null');
+  function saveHome(b) {
+    check(validPoint(b), 'Enter a valid latitude and longitude.');
+    check(
+      Number.isInteger(b.radius) && b.radius >= 53 && b.radius <= 25 * 5280,
+      'Choose a radius between 0.01 and 25 miles.',
+    );
+    const accuracy = b.accuracy ?? 0;
+    check(
+      Number.isFinite(accuracy) && accuracy >= 0 && accuracy < b.radius,
+      'This reading is too imprecise. Try again near a window or enter the coordinates manually.',
+    );
+    const site = { latitude: b.latitude, longitude: b.longitude, accuracy, radius: b.radius };
+    return transaction(() => {
+      run("INSERT OR REPLACE INTO settings VALUES ('home',?)", JSON.stringify(site));
+      // Only the initial setup fills in missing comparisons. Preserve later historical results.
+      for (const p of all("SELECT * FROM location_checks WHERE status='saved'")) {
+        const result = measure(p, site);
+        run(
+          'UPDATE location_checks SET status=?,distance=?,radius=? WHERE shift=? AND phase=?',
+          result.status,
+          result.distance,
+          result.radius,
+          p.shift,
+          p.phase,
+        );
+      }
+      return site;
+    });
+  }
+  // The shift time is committed first. Waiting for GPS must not change hours or block clock-out.
+  function begin(shift, phase, sharing, admin = false) {
+    const status = admin ? 'admin' : sharing === true ? 'pending' : sharing === false ? 'skipped' : 'unknown';
+    run('INSERT INTO location_checks(shift,phase,status) VALUES(?,?,?)', shift, phase, status);
+  }
+  function submit(id, b) {
+    const now = Date.now();
+    check(['in', 'out'].includes(b.phase), 'Choose a clock event.');
+    const event = one(
+      `SELECT s.entered,s.exited FROM shifts s JOIN location_checks l ON s.id=l.shift
+      WHERE s.user=? AND s.id=? AND l.phase=? AND l.status='pending'`,
+      id,
+      b.shift ?? 0,
+      b.phase,
+    );
+    const at = b.phase === 'in' ? event?.entered : event?.exited;
+    check(at && now >= at && now - at <= deadline, 'This location check is no longer open.', 409);
+    let status = ['denied', 'unavailable', 'timeout'].includes(b.error) ? b.error : 'unavailable';
+    let point = null,
+      distance = null,
+      radius = null;
+    if (
+      !b.error &&
+      validPoint(b) &&
+      Number.isFinite(b.accuracy) &&
+      b.accuracy > 0 &&
+      b.accuracy <= 40000000 &&
+      Number.isFinite(b.timestamp) &&
+      b.timestamp >= at - 15000 &&
+      b.timestamp <= now + 15000
+    ) {
+      point = { latitude: b.latitude, longitude: b.longitude, accuracy: Math.ceil(b.accuracy * feetPerMeter) };
+      ({ status, distance, radius } = measure(point, home()));
+    }
+    run(
+      `UPDATE location_checks SET status=?,latitude=?,longitude=?,accuracy=?,distance=?,radius=?,received=?
+          WHERE shift=? AND phase=? AND status='pending'`,
+      status,
+      point?.latitude ?? null,
+      point?.longitude ?? null,
+      point?.accuracy ?? null,
+      distance,
+      radius,
+      now,
+      b.shift,
+      b.phase,
+    );
+    return { saved: !!point };
+  }
+  function summary(shift, now) {
+    return Object.fromEntries(
+      all('SELECT phase,status FROM location_checks WHERE shift=?', shift.id).map(({ phase, status }) => {
+        const at = phase === 'in' ? shift.entered : shift.exited;
+        return [phase, status === 'pending' && now - at > deadline ? 'timeout' : status];
+      }),
+    );
+  }
+  function details(b) {
+    check(['in', 'out'].includes(b.phase), 'Choose a clock event.');
+    const reading = one('SELECT * FROM location_checks WHERE shift=? AND phase=?', b.shift ?? 0, b.phase);
+    check(reading, 'Location check not found.', 404);
+    return reading;
+  }
+  return { home, saveHome, begin, submit, summary, details };
+}
