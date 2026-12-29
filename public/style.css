@@ -671,6 +671,90 @@ dialog {
   width: 18px;
   height: 18px;
 }
+.grocery-heading {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.reorder-button {
+  min-height: 44px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: var(--soft);
+}
+.reorder-button:hover {
+  background: #dbe9dc;
+  text-decoration: none;
+}
+.grocery-order {
+  list-style: none;
+  margin: 0;
+  padding: 0 4px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  max-height: min(48svh, 480px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  overflow-anchor: none;
+}
+.grocery-order li {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 44px 44px;
+  align-items: center;
+  min-height: 60px;
+  background: white;
+  box-shadow: inset 0 -1px var(--line);
+}
+.grocery-order li:last-child {
+  box-shadow: none;
+}
+.grocery-name {
+  overflow-wrap: anywhere;
+  font-weight: 600;
+  padding: 10px 6px 10px 0;
+}
+.grocery-grip {
+  align-self: stretch;
+  display: grid;
+  place-items: center;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  color: var(--quiet);
+}
+.grocery-order .dragging {
+  position: relative;
+  z-index: 1;
+  border-radius: 10px;
+  background: var(--soft);
+  box-shadow: 0 4px 12px #1a383124;
+}
+.dragging .grocery-grip {
+  cursor: grabbing;
+}
+.grocery-order button {
+  color: var(--green);
+  outline-offset: -3px;
+}
+.grocery-order button:disabled {
+  opacity: 0.2;
+  cursor: default;
+}
+.grocery-order button:enabled:hover {
+  background: var(--soft);
+}
+@media (max-width: 380px) {
+  .reorder-button {
+    padding-inline: 8px;
+  }
+  .grocery-order {
+    padding: 0;
+  }
+  .grocery-order li {
+    font-size: 15px;
+  }
+}
 .work .between:first-child {
   padding: 20px;
   background: var(--soft);
@@ -1124,8 +1208,15 @@ body:has(dialog[open]) {
   .login main {
     width: calc(100% - 36px);
   }
+  .login {
+    display: flex;
+    flex-direction: column;
+    min-height: 100vh;
+    min-height: 100dvh;
+  }
   .login header {
-    min-height: 74px;
+    padding-top: env(safe-area-inset-top);
+    min-height: calc(70px + env(safe-area-inset-top));
   }
   .brand {
     font-size: 25px;
@@ -1142,24 +1233,43 @@ body:has(dialog[open]) {
   .admin-link .icon {
     width: 17px;
   }
-  .login main {
-    padding: 6px 0 32px;
-    min-height: auto;
-  }
+  .login main,
   .entry {
-    display: block;
-    max-width: 420px;
-  }
-  .picture {
-    border-radius: 24px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
     width: 100%;
-    aspect-ratio: 1.35;
+    padding: 0;
+    gap: 0;
+    min-height: 0;
+    flex: 1 0 auto;
+  }
+  /* Anchor the fade to the end of the form, including the two-PIN setup step. */
+  .picture {
+    --overlap: clamp(120px, 22svh, 210px);
+    order: 2;
+    flex: 1 0 0;
+    min-height: calc(var(--overlap) + min(49vw, 260px));
+    margin-top: calc(-1 * var(--overlap));
     max-height: none;
     max-width: none;
-    background-position: 50% 88%;
+    aspect-ratio: auto;
+    border-radius: 0;
+    box-shadow: none;
+    background-position: 50% 97%;
+    pointer-events: none;
+    mask-image: linear-gradient(
+      transparent,
+      #0001 calc(var(--overlap) * 0.6),
+      #0002 var(--overlap),
+      black calc(var(--overlap) + min(24vw, 105px))
+    );
   }
   .login-box {
-    padding: 29px 2px 0;
+    position: relative;
+    z-index: 1;
+    width: min(calc(100% - 44px), 420px);
+    padding: clamp(16px, 4svh, 48px) 0 0;
   }
   .login-box .date {
     font-size: 14px;
@@ -1176,7 +1286,8 @@ body:has(dialog[open]) {
     margin-bottom: 18px;
   }
   .digit {
-    aspect-ratio: 1.14;
+    aspect-ratio: auto;
+    height: clamp(56px, 17vw, 76px);
     border-radius: 12px;
   }
   .login-box .wide {
@@ -1186,6 +1297,7 @@ body:has(dialog[open]) {
   .help {
     margin-top: 18px;
     align-items: flex-start;
+    color: #405349;
   }
   .account button span {
     display: none;
@@ -2224,6 +2336,22 @@ input:read-only[type='date'] {
 .news .note {
   margin: 18px 0;
 }
+.news-frequency {
+  color: var(--green);
+  background: var(--soft);
+  border-radius: 11px;
+  margin-top: 14px;
+  padding: 10px 12px;
+  min-height: 44px;
+  font-size: 14px;
+}
+.news-frequency:hover {
+  background: #dbe9dc;
+}
+.news-frequency .icon {
+  width: 16px;
+  height: 16px;
+}
 .news details .row {
   padding: 10px 0;
   font-size: 14px;
@@ -2250,5 +2378,171 @@ input:read-only[type='date'] {
   }
   .page-title:has([data-action='newAnnouncement']) h1 {
     font-size: 32px;
+  }
+}
+
+/* Keep short phones and invited caregivers' setup fields within reach. */
+@media (max-width: 720px) {
+  .login-box:has(input[name='confirm']) {
+    padding-top: 10px;
+  }
+  .login-box:has(input[name='confirm']) .date {
+    display: none;
+  }
+  .login-box:has(input[name='confirm']) .intro {
+    margin-bottom: 14px;
+  }
+  .login-box:has(input[name='confirm']) .digits {
+    margin: 5px 0 12px;
+  }
+  .login-box:has(input[name='confirm']) .digit {
+    height: clamp(48px, 8svh, 68px);
+    font-size: 30px;
+  }
+  .login-box:has(input[name='confirm']) .wide {
+    margin-top: 6px;
+  }
+  .login-box .text {
+    margin-top: 6px;
+    min-height: 44px;
+  }
+}
+@media (max-width: 720px) and (max-height: 700px) {
+  .login header {
+    min-height: calc(58px + env(safe-area-inset-top));
+  }
+  .login-box {
+    padding-top: 14px;
+  }
+  .login-box .date {
+    display: none;
+  }
+  .login-box .intro {
+    margin: 6px 0 14px;
+    line-height: 1.4;
+  }
+  .login-box label:not(.digits) {
+    margin: 10px 0;
+    gap: 4px;
+  }
+  .login-box .wide {
+    min-height: 48px;
+    margin-top: 14px;
+  }
+  .help {
+    margin-top: 12px;
+  }
+}
+
+/* On short, wide screens keep the form compact beside the illustration. */
+@media (min-width: 520px) and (max-width: 1024px) and (max-height: 500px) {
+  .login header,
+  .login main {
+    width: calc(100% - 2 * max(20px, env(safe-area-inset-left), env(safe-area-inset-right)));
+  }
+  .login header {
+    min-height: 50px;
+  }
+  .login .brand {
+    font-size: 23px;
+  }
+  .login .brand img {
+    width: 30px;
+    height: 30px;
+  }
+  .login main {
+    display: block;
+    padding: 0;
+    min-height: 0;
+  }
+  .entry {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(290px, 1.5fr);
+    gap: 5vw;
+    min-height: calc(100svh - 50px);
+  }
+  .picture {
+    order: 0;
+    margin: 0;
+    mask-image: none;
+    min-height: 0;
+    max-width: 65svh;
+    height: calc(100svh - 68px);
+    background-position: 50% 84%;
+    border-radius: 40% 40% 18px 18px;
+  }
+  .login-box,
+  .login-box:has(input[name='confirm']) {
+    width: 100%;
+    padding: 6px 0;
+  }
+  .login-box .date,
+  .login-box:has(input[name='confirm'], input[name='email']) .intro {
+    display: none;
+  }
+  .login-box h1 {
+    font-size: 27px;
+  }
+  .login-box .intro {
+    font-size: 15px;
+    margin: 6px 0 10px;
+  }
+  .login-box .digit,
+  .login-box:has(input[name='confirm']) .digit {
+    aspect-ratio: auto;
+    font-size: 26px;
+    height: 46px;
+  }
+  .login-box .digits {
+    margin: 6px 0 10px;
+  }
+  .login-box .wide,
+  .login-box .text,
+  .login-box .help {
+    margin-top: 8px;
+  }
+  .login-box .wide {
+    min-height: 44px;
+    padding-block: 10px;
+  }
+  .login-box .text {
+    min-height: 36px;
+    margin-top: 2px;
+  }
+  .login-box label:not(.digits) {
+    margin: 6px 0;
+    gap: 2px;
+  }
+  .login-box label:not(.digits) input {
+    padding-block: 8px;
+  }
+  .login-box form:has(input[name='confirm']) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 14px;
+  }
+  .login-box form:has(input[name='confirm']) > :not(.digits, strong) {
+    grid-column: 1 / -1;
+  }
+  .login-box form:has(input[name='confirm']) strong {
+    grid-row: 2;
+    font-size: 14px;
+  }
+  .login-box form:has(input[name='confirm']) .digits {
+    grid-row: 3;
+    gap: 3px;
+    margin-bottom: 0;
+  }
+}
+@media (max-height: 640px) {
+  .grocery-order {
+    max-height: 39svh;
+  }
+  [data-form='groceryOrder'] p {
+    margin: 0 0 12px;
+    font-size: 14px;
+  }
+  [data-form='groceryOrder'] .actions {
+    margin-top: 14px;
   }
 }

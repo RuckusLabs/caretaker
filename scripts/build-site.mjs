@@ -9,14 +9,17 @@ if (host.protocol !== 'https:') throw Error('Set PUBLIC_URL to the HTTPS API ori
 mkdirSync(dest, { recursive: true });
 // Keep the entry point and its module imports together across static host cache updates.
 const hash = createHash('sha256');
-for (const name of ['/app.js', '/admin.js', '/common.js', '/style.css', '/icons.svg'])
+for (const name of ['/app.js', '/admin.js', '/common.js', '/groceries.js', '/style.css', '/icons.svg'])
   hash.update(files.get(name));
 const version = hash.digest('hex').slice(0, 12);
 for (const [name, source] of files) {
   const file = /\.(html|js)$/.test(name)
     ? source
         .toString()
-        .replace(/\.\/(?:app\.js|admin\.js|common\.js|style\.css|icons\.svg)(?=['"#])/g, '$&?v=' + version)
+        .replace(
+          /\.\/(?:app\.js|admin\.js|common\.js|groceries\.js|style\.css|icons\.svg)(?=['"#])/g,
+          '$&?v=' + version,
+        )
     : source;
   if (name === '/index.html') {
     const html = file.toString().replace(

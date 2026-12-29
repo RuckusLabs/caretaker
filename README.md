@@ -12,6 +12,12 @@ Caretaker runs one household on Arizona time. The web interface is a progressive
 4. Tapping a task records server time. Tapping it again clears it while the shift is open. Bath, bed sheets and cat litter can be logged as needed. By default, baths are due on Sunday and Wednesday, and sheet changes on Monday and Wednesday. At clock-in, one popup lists any of these scheduled tasks still due. Earlier completions that day count toward the checklist and keep the original caregiver’s name and timestamp. Everyone signed in can see the most recent bath and litter cleaning under **Household**, including the caregiver’s name, date and time. The **Clean cat litter box** and **Give a bath** items in a custom checklist update those same records. Each shift still needs its own litter check. Undoing a check restores the previous completion. An incomplete checklist never prevents clock-out.
 5. Under **Checklists → Care reminders**, select the days for each task or clear all days to make it optional. Changes to the reminders and shift checklists apply at the next clock-in. **Hours & pay** uses the rate stored at clock-in and rounds each shift to the nearest hour, with exactly 30 minutes rounded down.
 
+## Shared grocery list
+
+Under **Household → Grocery list**, tap **Reorder** when at least two items are still needed. Drag the handles or use the up and down arrows, then tap **Save order**. Admins and caregivers share the order. Cancel leaves it unchanged.
+
+New items go to the top. Purchased items stay below the active list for seven days. Unchecking an item restores it to its saved position. If another person checks off or reorders items during an edit, Caretaker refreshes the list and asks you to try again.
+
 ## Daily review and location
 
 Choose **Calendar → Day** or **View full day** on a selected date. Each shift shows its scheduled hours, actual times, notes, unfinished tasks and completed items. The arrows step through adjacent days.
@@ -26,7 +32,9 @@ Exact coordinates stay with the shift in the private database and its backups. O
 
 In **Announcements → New announcement**, choose one caregiver or everyone currently on the roster, enter a message and post it. It will appear at their next sign-in, including their first sign-in if they are still setting up. A current session will not be interrupted. Posting an announcement does not create a push alert or email.
 
-**Got it** records an acknowledgement across devices. Closing the message without acknowledging leaves it pending. Messages appear oldest first, before any shift checklist prompts. Check the recipient list for acknowledgements. **End announcement** removes it from the active list and stops future delivery.
+**One time only** is the default. After **Got it**, the message stops on all devices. Choose **Every sign-in** to repeat until you end the announcement. **Got it** then dismisses it for that login and records the latest acknowledgement. Closing without acknowledging skips the message for this login only. Messages appear oldest first, before shift reminders.
+
+Tap the frequency with the pencil on an announcement to change it. Turning on repeats includes people who already acknowledged it, starting at their next login. Switching back to one time keeps past acknowledgements. **End announcement** stops future delivery.
 
 ## Notifications
 

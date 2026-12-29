@@ -67,7 +67,8 @@ export function care(store, alerts) {
       ),
       stock: all('SELECT item,level,note,updated,name FROM stock JOIN users ON users.id=stock.user'),
       groceries: all(
-        'SELECT id,title,added,bought FROM groceries WHERE bought IS NULL OR bought>? ORDER BY bought IS NOT NULL, id DESC',
+        `SELECT id,title,added,bought FROM groceries WHERE bought IS NULL OR bought>?
+        ORDER BY bought IS NOT NULL, CASE WHEN bought IS NULL THEN coalesce(sort_id,id) ELSE id END DESC`,
         now - 7 * 86400000,
       ),
     };
@@ -153,8 +154,38 @@ export function care(store, alerts) {
     }
     return { id };
   }
+  function reorderGroceries({ original, order }) {
+    check(Array.isArray(original) && Array.isArray(order), 'Invalid grocery order.');
+    const ids = new Set(order);
+    check(
+      order.length >= 2 &&
+        order.length === original.length &&
+        ids.size === order.length &&
+        new Set(original).size === original.length &&
+        original.every((id) => Number.isSafeInteger(id) && id > 0 && ids.has(id)),
+      'Invalid grocery order.',
+    );
+    return transaction(() => {
+      // Only exchange the existing sort keys. A new item still lands first and
+      // a temporarily checked item retains its place if it is unchecked.
+      const slots = all(
+        'SELECT id,coalesce(sort_id,id) AS position FROM groceries WHERE bought IS NULL ORDER BY position DESC',
+      ).filter((row) => ids.has(row.id));
+      check(
+        slots.length === original.length && slots.every((row, i) => row.id === original[i]),
+        'The grocery list changed. Review the latest list and try again.',
+        409,
+      );
+      for (const [i, id] of order.entries()) {
+        if (slots[i].id !== id) run('UPDATE groceries SET sort_id=? WHERE id=?', slots[i].position, id);
+      }
+      return { ok: true };
+    });
+  }
   function update(path, user, b) {
+    if (path === 'grocery-order') return reorderGroceries(b);
     if (path === 'announce' && user.admin) return notices.publish(b);
+    if (path === 'announcement-frequency' && user.admin) return notices.frequency(b);
     if (path === 'end-announcement' && user.admin) return notices.end(b);
     if (path === 'acknowledge' && !user.admin) return notices.acknowledge(user, b);
     if (path === 'home' && user.admin) return location.home() || {};

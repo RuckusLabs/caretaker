@@ -27,6 +27,7 @@ import {
   empty,
 } from './common.js';
 import { admin, loadReport, refreshShiftLabels } from './admin.js';
+import { groceries } from './groceries.js';
 
 const main = $('main');
 const header = $('header');
@@ -129,9 +130,6 @@ Object.assign(ui.forms, {
   async stock(b) {
     await ui.save('stock', b, 'Supply updated');
   },
-  async grocery(b) {
-    await ui.save('grocery', b, 'Added to groceries');
-  },
   async feedback(b) {
     await ui.save('feedback', b, b.category === 'normal' ? 'Feedback saved' : 'Admin alert queued');
   },
@@ -192,23 +190,6 @@ function overview() {
       })
       .join('')}
     ${d.user.admin ? '' : '<button class="secondary wide" data-action="feedback" data-value="supply">Request supplies</button>'}</section>`;
-}
-function groceries() {
-  const items = ui.data.groceries;
-  return `<section class="card"><div class="row between"><h2>Grocery list</h2>${icon('shopping-basket')}</div>
-    <form data-form="grocery" class="row grocery-add"><input placeholder="Add an item" name="title" aria-label="Grocery item" maxlength="80" required>
-      <button type="submit" class="primary">${icon('plus')} Add</button></form>
-    ${
-      items
-        .map(
-          (
-            i,
-          ) => `<button data-id="${i.id}" data-action="bought" class="task ${i.bought ? 'done' : ''}"><span class="box">${i.bought ? icon('check') : ''}</span>
-      <span>${esc(i.title)}</span><small>${i.bought ? 'Bought ' : 'Added '}${when(i.bought || i.added)}</small></button>`,
-        )
-        .join('') || empty('Your shared grocery list is empty.')
-    }
-    ${items.some((i) => i.bought) ? '<small>Purchased items stay here for seven days.</small>' : ''}</section>`;
 }
 function household() {
   return `<div class="page-title">${dateLine()}<h1>Household</h1></div><div class="columns equal">${overview()}${groceries()}</div>`;
@@ -373,16 +354,23 @@ function signInPrompts() {
     'Announcement',
     `<div class="announcement">
     <span class="circle">${icon('megaphone')}</span>
-    <small>From your admin · ${when(message.created)}</small>
+    <small>From your admin · ${message.persistent ? 'Every sign-in' : when(message.created)}</small>
     <h3>${esc(message.title)}</h3>
     <p class="note">${esc(message.body)}</p>
     <button class="primary wide" data-action="acknowledge" data-id="${message.id}">Got it</button></div>`,
   );
-  // Closing without acknowledging leaves it for the next sign-in.
+  // Closing without acknowledging leaves it for the next sign-in, but let
+  // other messages through during this one.
   dialog.addEventListener(
     'close',
-    () => {
-      if (!dialog.open && ui.data?.announcement?.id === message.id) routinePrompt(ui.data.active);
+    async () => {
+      if (dialog.open || ui.data?.announcement?.id !== message.id) return;
+      try {
+        await api('acknowledge', { id: message.id, dismissOnly: true });
+        await refresh();
+      } catch {
+        routinePrompt(ui.data?.active);
+      }
     },
     { once: true },
   );
@@ -503,10 +491,6 @@ Object.assign(ui.actions, {
       ${ui.data.user.admin ? '' : '<small>Marking a supply Low or Out alerts the admin.</small>'}
       ${record ? `<p>Last updated by ${esc(record.name)} ${when(record.updated)}</p>` : ''}${footer('Update stock')}</form>`,
     );
-  },
-  bought({ id }) {
-    const item = ui.data.groceries.find((i) => i.id === Number(id));
-    return ui.save('grocery', { id: item.id, bought: !item.bought });
   },
   async notifications() {
     const reg = await registration;

@@ -8,6 +8,7 @@ for (const name of [
   'app.js',
   'admin.js',
   'common.js',
+  'groceries.js',
   'style.css',
   'sw.js',
   'manifest.webmanifest',
@@ -55,7 +56,7 @@ const svg = (names) =>
 files.set(
   '/icons.svg',
   svg(
-    'arrow-right arrow-left arrow-up-right check chevron-left chevron-right chevron-down map-pin locate-fixed megaphone sun sunrise moon repeat bed-double clock-3 bell bell-ring bell-off calendar-days calendar-plus list-checks log-out heart lock-keyhole shield-check user-round users-round plus x bath cat shopping-basket shopping-cart pencil settings trash package circle-check copy key-round clipboard-list house heart-handshake timer play square-check-big inbox archive refresh-cw smartphone milk hand'.split(
+    'arrow-right arrow-left arrow-up-right arrow-up-down arrow-up arrow-down grip-vertical check chevron-left chevron-right chevron-down map-pin locate-fixed megaphone sun sunrise moon repeat bed-double clock-3 bell bell-ring bell-off calendar-days calendar-plus list-checks log-out heart lock-keyhole shield-check user-round users-round plus x bath cat shopping-basket shopping-cart pencil settings trash package circle-check copy key-round clipboard-list house heart-handshake timer play square-check-big inbox archive refresh-cw smartphone milk hand'.split(
       ' ',
     ),
   ),

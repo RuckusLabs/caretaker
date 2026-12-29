@@ -3,16 +3,18 @@ import { check, field } from './auth.js';
 export function announcements(store) {
   const { one, all, run, transaction } = store;
   // A session can see only announcements published before it was created.
-  // Acknowledgement belongs to the person and carries across all their devices.
+  // One-time receipts follow the person. Persistent dismissals follow the login.
   function next(user) {
     return (
       one(
-        `SELECT a.id,a.title,a.body,a.created FROM announcements a
+        `SELECT a.id,a.title,a.body,a.created,a.persistent FROM announcements a
       JOIN announcement_recipients r ON r.announcement=a.id
-      WHERE r.user=? AND r.acknowledged IS NULL AND a.ended IS NULL AND a.id<=?
+      WHERE r.user=? AND (r.acknowledged IS NULL OR a.persistent=1) AND a.ended IS NULL AND a.id<=?
+      AND NOT EXISTS (SELECT 1 FROM announcement_dismissals WHERE session=? AND announcement=a.id)
       ORDER BY a.id LIMIT 1`,
         user.id,
         user.announcement_through ?? 0,
+        user.session ?? '',
       ) ?? null
     );
   }
@@ -28,6 +30,7 @@ export function announcements(store) {
   }
   function publish(b) {
     const body = field(b.body, 2000);
+    check(b.persistent === undefined || typeof b.persistent === 'boolean', 'Choose how often to show it.');
     check(b.title == null || typeof b.title === 'string', 'Enter a title.');
     const title = b.title?.trim() ? field(b.title, 100) : 'Message from your admin';
     check(
@@ -42,15 +45,34 @@ export function announcements(store) {
       );
       check(recipients.length, 'Choose an active caregiver.');
       const id = run(
-        'INSERT INTO announcements(title,body,created,audience) VALUES(?,?,?,?)',
+        'INSERT INTO announcements(title,body,created,audience,persistent) VALUES(?,?,?,?,?)',
         title,
         body,
         Date.now(),
         b.audience,
+        Number(b.persistent ?? false),
       ).lastInsertRowid;
       for (const person of recipients)
         run('INSERT INTO announcement_recipients(announcement,user) VALUES(?,?)', id, person.id);
       return { id, count: recipients.length };
+    });
+  }
+  function frequency(b) {
+    check(typeof b.persistent === 'boolean', 'Choose how often to show it.');
+    return transaction(() => {
+      const current = one('SELECT persistent FROM announcements WHERE id=? AND ended IS NULL', b.id ?? 0);
+      check(current, 'This announcement is no longer active.', 404);
+      if (!current.persistent && b.persistent) {
+        // Do not interrupt someone already signed in when an old notice starts repeating.
+        run(
+          `INSERT OR IGNORE INTO announcement_dismissals(session,announcement)
+          SELECT s.id,r.announcement FROM sessions s JOIN announcement_recipients r ON r.user=s.user
+          WHERE r.announcement=? AND r.acknowledged IS NOT NULL`,
+          b.id,
+        );
+      }
+      run('UPDATE announcements SET persistent=? WHERE id=?', Number(b.persistent), b.id);
+      return { ok: true };
     });
   }
   function end(b) {
@@ -62,20 +84,33 @@ export function announcements(store) {
     return { ok: true };
   }
   function acknowledge(user, b) {
-    // Allow a second device or a caregiver with an already open, retired notice to dismiss it.
-    check(
-      run(
-        `UPDATE announcement_recipients SET acknowledged=coalesce(acknowledged,?)
-      WHERE user=? AND announcement=? AND announcement<=?`,
-        Date.now(),
+    return transaction(() => {
+      const notice = one(
+        `SELECT a.persistent FROM announcement_recipients r
+        JOIN announcements a ON a.id=r.announcement
+        WHERE r.user=? AND a.id=? AND a.id<=?`,
         user.id,
         b.id ?? 0,
         user.announcement_through ?? 0,
-      ).changes,
-      'Announcement unavailable.',
-      404,
-    );
-    return { ok: true };
+      );
+      check(notice, 'Announcement unavailable.', 404);
+      const dismissal = run(
+        'INSERT OR IGNORE INTO announcement_dismissals(session,announcement) VALUES(?,?)',
+        user.session,
+        b.id,
+      );
+      if (dismissal.changes && b.dismissOnly !== true) {
+        run(
+          `UPDATE announcement_recipients SET acknowledged=?
+          WHERE user=? AND announcement=? AND (acknowledged IS NULL OR ?=1)`,
+          Date.now(),
+          user.id,
+          b.id,
+          notice.persistent,
+        );
+      }
+      return { ok: true };
+    });
   }
-  return { next, list, publish, end, acknowledge };
+  return { next, list, publish, frequency, end, acknowledge };
 }

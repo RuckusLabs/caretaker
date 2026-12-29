@@ -665,6 +665,12 @@ ui.forms.home = async (b) => {
   );
 };
 
+const frequencyField = (persistent = false) => `<label>How often
+  <select name="frequency">
+    <option value="once" ${persistent ? '' : 'selected'}>One time only</option>
+    <option value="always" ${persistent ? 'selected' : ''}>Every sign-in</option>
+  </select></label>`;
+
 function announcements() {
   const list = ui.data.announcements || [];
   const add = ui.data.people.length
@@ -672,7 +678,7 @@ function announcements() {
     : addPerson;
   return (
     page('Announcements', add) +
-    `<p class="lead">Show a message at the next sign-in. It stays available until the caregiver taps “Got it” or you end it.</p>
+    `<p class="lead">One-time messages stop after “Got it.” Repeating messages appear at every sign-in until you end them.</p>
     <div class="news-list">${
       list
         .map((a) => {
@@ -682,9 +688,10 @@ function announcements() {
         <div class="row between"><span class="tag ${count === a.recipients.length ? 'Stocked' : ''}">${count} of ${a.recipients.length} acknowledged</span>
         <small>${when(a.created)}</small></div>
         <h2>${esc(a.title)}</h2><small>${group} · ${format(a.created, { month: 'short', day: 'numeric', year: 'numeric' })} · ${time(a.created)}</small>
+        <button class="news-frequency" data-action="changeFrequency" data-id="${a.id}" aria-label="Change frequency for ${esc(a.title)}">${icon(a.persistent ? 'repeat' : 'megaphone')}${a.persistent ? 'Every sign-in' : 'One time only'}${icon('pencil')}</button>
         <p class="note">${esc(a.body)}</p>
         <details><summary>${icon('users-round')} Acknowledgments</summary><div class="detail-body">
-          ${a.recipients.map((r) => `<div class="row between"><b>${esc(r.name)}</b><small>${r.acknowledged ? 'Got it · ' + when(r.acknowledged) : r.archived ? 'Removed' : 'Waiting'}</small></div>`).join('')}
+          ${a.recipients.map((r) => `<div class="row between"><b>${esc(r.name)}</b><small>${r.acknowledged ? (a.persistent ? 'Last acknowledged · ' : 'Got it · ') + when(r.acknowledged) : r.archived ? 'Removed' : 'Waiting'}</small></div>`).join('')}
         </div></details>
         <button class="text" data-action="endAnnouncement" data-id="${a.id}">End announcement</button>
       </article>`;
@@ -704,10 +711,23 @@ Object.assign(ui.actions, {
         <option value="">Choose who will see this</option>
         <option value="all">All current caregivers (${ui.data.people.length})</option>
         ${options(ui.data.people)}</select></label>
+      ${frequencyField()}
       <label>Title (optional)<input name="title" maxlength="100" placeholder="Message from your admin"></label>
       <label>Message<textarea required name="body" rows="5" maxlength="2000" placeholder="What should they know?"></textarea></label>
-      <small>Appears at the next sign-in. No push notification or email will be sent.</small>
+      <small>Starts at the next sign-in. No push notification or email will be sent.</small>
       ${footer('Post announcement')}</form>`,
+    );
+  },
+  changeFrequency({ id }) {
+    const item = ui.data.announcements.find((a) => a.id === Number(id));
+    modal(
+      'Change frequency',
+      `<form data-form="frequency">
+      <p>${esc(item.title)}</p>
+      <input type="hidden" name="id" value="${item.id}">
+      ${frequencyField(item.persistent)}
+      <small>“Every sign-in” repeats until you end the announcement. “One time only” keeps past acknowledgments.</small>
+      ${footer('Save changes')}</form>`,
     );
   },
   endAnnouncement({ id }) {
@@ -719,11 +739,22 @@ Object.assign(ui.actions, {
     );
   },
 });
-ui.forms.announce = async (b) => {
+ui.forms.frequency = (b) =>
+  ui.save(
+    'announcement-frequency',
+    { id: Number(b.id), persistent: b.frequency === 'always' },
+    'Frequency updated',
+  );
+ui.forms.announce = async ({ frequency, ...b }) => {
   const all = b.audience === 'all';
   await ui.save(
     'announce',
-    { ...b, audience: all ? 'all' : 'one', user: all ? undefined : Number(b.audience) },
+    {
+      ...b,
+      persistent: frequency === 'always',
+      audience: all ? 'all' : 'one',
+      user: all ? undefined : Number(b.audience),
+    },
     'Posted for next sign-in',
   );
 };

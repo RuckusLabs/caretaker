@@ -46,7 +46,7 @@ export function auth(store, options) {
     );
   const userFor = (req) =>
     one(
-      `SELECT u.*,s.announcement_through FROM sessions s JOIN users u ON u.id=s.user
+      `SELECT u.*,s.id AS session,s.announcement_through FROM sessions s JOIN users u ON u.id=s.user
     WHERE s.id=? AND s.expires>? AND u.archived=0`,
       key(req),
       Date.now(),

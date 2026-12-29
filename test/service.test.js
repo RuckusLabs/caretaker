@@ -358,3 +358,97 @@ test('Only the admin can delete their own notifications and deletion cancels onl
     [[supply.id, 0]],
   );
 });
+
+test('Shared grocery order preserves purchases, additions and other people’s edits', async (t) => {
+  const { client, store } = await setup(t);
+  const a = client(),
+    c = client();
+  await a('admin-login', admin);
+  await c('login', { ...first, ...(await a('person', person)) });
+  const ids = async (who) => (await who('state')).groceries.map((i) => i.id);
+  for (const title of ['Carrots', 'Cereal', 'Carrots', 'Bananas']) await c('grocery', { title });
+  const original = await ids(a);
+  assert.deepEqual(original, [4, 3, 2, 1]);
+  const order = [2, 4, 1, 3];
+  const fields = () => store.all('SELECT id,title,added,bought,user FROM groceries ORDER BY id');
+  const snapshot = fields();
+  await client()('grocery-order', { original, order }, 401);
+  await a('grocery-order', { original, order });
+  assert.deepEqual(fields(), snapshot);
+  assert.deepEqual(await ids(c), order);
+  await c('grocery-order', { original, order: original }, 409);
+  await a('grocery-order', { original: order, order: [2, 2, 1, 3] }, 400);
+  await a('grocery-order', { original: order, order: [2, 4, 1, 12] }, 400);
+  await a('grocery-order', { original: order, order: [2, 4, 1] }, 400);
+  await a('grocery-order', { original: [2, 4, 1, 9], order: [9, 4, 1, 2] }, 409);
+  assert.deepEqual(await ids(c), order);
+  await a('grocery', { title: 'Tea' });
+  await c('grocery-order', { original: order, order: [4, 2, 1, 3] });
+  assert.deepEqual(await ids(a), [5, 4, 2, 1, 3]);
+  const before = await ids(c);
+  await a('grocery', { id: 2, bought: true });
+  await c('grocery-order', { original: before, order: before.toReversed() }, 409);
+  assert.deepEqual(await ids(a), [5, 4, 1, 3, 2]);
+  const purchased = fields()[1];
+  await a('grocery-order', { original: [5, 4, 1, 3], order: [3, 1, 4, 5] });
+  assert.deepEqual(await ids(c), [3, 1, 4, 5, 2]);
+  assert.deepEqual(fields()[1], purchased);
+  await c('grocery', { id: 2, bought: false });
+  assert.deepEqual(await ids(a), [3, 1, 2, 4, 5]);
+  assert.equal(store.one('SELECT count(DISTINCT coalesce(sort_id,id)) n FROM groceries').n, 5);
+});
+
+test('Repeating announcements are per sign-in, with independent dismissals and changeable frequency', async (t) => {
+  const { client, store } = await setup(t, { webOrigin });
+  const a = client(webOrigin),
+    c = client(webOrigin),
+    d = client(webOrigin);
+  await a('admin-login', admin);
+  const invite = await a('person', person);
+  const note = { audience: 'all', body: 'Example' };
+  await a('announce', { ...note, persistent: 'false' }, 400);
+  const firstNotice = await a('announce', note);
+  const message = await a('announce', { ...note, persistent: true });
+  const after = await a('announce', { ...note, body: 'Other note' });
+  const next = async (who) => (await who('state')).announcement;
+  await c('login', { ...first, ...invite });
+  assert.equal((await next(c)).persistent, 0);
+  await c('acknowledge', firstNotice);
+  assert.equal((await next(c)).persistent, 1);
+  await c('acknowledge', { id: message.id, dismissOnly: true });
+  assert.equal((await next(c)).id, after.id);
+  await c('acknowledge', after);
+  assert.equal(await next(c), null);
+  const adminItem = async (id) => (await a('state')).announcements.find((n) => n.id === id);
+  assert.equal((await adminItem(message.id)).recipients[0].acknowledged, null);
+  await d('login', first);
+  assert.equal((await next(d)).id, message.id);
+  await d('acknowledge', message);
+  assert.ok((await adminItem(message.id)).recipients[0].acknowledged);
+  assert.equal(await next(d), null);
+  await c('logout', {});
+  await c('login', first);
+  assert.equal((await next(c)).id, message.id);
+  assert.equal(await next(d), null);
+  await c('acknowledge', message);
+  assert.equal(await next(c), null);
+  const freq = { id: firstNotice.id, persistent: true };
+  await c('announcement-frequency', freq, 403);
+  await a('announcement-frequency', { id: message.id }, 400);
+  await a('announcement-frequency', freq);
+  assert.equal(await next(c), null);
+  await d('logout', {});
+  await d('login', first);
+  assert.equal((await next(d)).id, firstNotice.id);
+  await d('acknowledge', firstNotice);
+  assert.equal((await next(d)).id, message.id);
+  await a('announcement-frequency', { ...freq, persistent: false });
+  await a('end-announcement', message);
+  await a('announcement-frequency', { id: message.id, persistent: true }, 404);
+  await d('logout', {});
+  await c('logout', {});
+  assert.equal(store.one('SELECT count(*) n FROM announcement_dismissals').n, 0);
+  await c('login', first);
+  assert.equal(await next(c), null);
+  assert.equal(store.one('SELECT count(*) n FROM outbox').n, 0);
+});
