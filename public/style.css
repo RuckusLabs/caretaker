@@ -1288,7 +1288,7 @@ body:has(dialog[open]) {
     display: flex;
     flex-direction: column;
     min-height: 100vh;
-    min-height: 100dvh;
+    min-height: var(--login-height, 100dvh);
   }
   .login header {
     padding-top: env(safe-area-inset-top);
@@ -2539,6 +2539,39 @@ input:read-only[type='date'] {
   }
   .help {
     margin-top: 12px;
+  }
+}
+
+/* Bring the cats up to the keyboard and let the path run under its edge. */
+@media (max-width: 519px), (max-width: 720px) and (min-height: 501px) {
+  .typing .picture {
+    --overlap: 110px;
+    --top-fade: transparent, #0001 60px, #0002 100px, black 132px;
+    --fade-height: clamp(0px, 100dvh - var(--login-height), 9vw);
+    min-height: calc(var(--overlap) + 32px);
+    margin-bottom: calc(-1 * var(--fade-height));
+    background-position: center calc(100% + 9vw - var(--fade-height));
+  }
+  .typing .date {
+    display: none;
+  }
+  .typing .login-box {
+    padding-top: 4px;
+  }
+  .typing .intro {
+    font-size: clamp(14px, 4.1vw, 16px);
+    margin: 6px 0 12px;
+  }
+  .typing .help {
+    font-size: clamp(13px, 3.6vw, 14px);
+  }
+  .typing .digit {
+    height: 54px;
+  }
+  .typing .digits,
+  .typing .wide,
+  .typing .help {
+    margin-block: 10px 0;
   }
 }
 
