@@ -1,0 +1,54 @@
+name: Deliver caretaker alerts
+on:
+  workflow_dispatch:
+
+permissions: {}
+concurrency:
+  group: caretaker-outbox
+  cancel-in-progress: false
+jobs:
+  deliver:
+    if: github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Deliver pending notices
+        env:
+          QUEUE_URL: ${{ secrets.CARETAKER_MAIL_URL }}
+          QUEUE_KEY: ${{ secrets.CARETAKER_MAIL_KEY }}
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          FROM_EMAIL: ${{ secrets.FROM_EMAIL }}
+        run: |
+          node --input-type=module <<'JS'
+          const { QUEUE_URL, QUEUE_KEY, RESEND_API_KEY, FROM_EMAIL } = process.env;
+          if (!QUEUE_KEY || !RESEND_API_KEY || !QUEUE_URL?.startsWith("https://")) throw Error("Missing delivery configuration");
+          async function queue(payload) {
+            const response=await fetch(QUEUE_URL,{
+              method:"POST",redirect:"error",signal:AbortSignal.timeout(15000),
+              headers:{Authorization:"Bearer "+QUEUE_KEY,"Content-Type":"application/json"},
+              body:JSON.stringify(payload)
+            });
+            if (!response.ok) throw Error("Queue unavailable ("+response.status+")");
+            return response.json();
+          }
+          const notices={
+            missed:["Missed check-in","A scheduled shift reached 30 minutes past its start without a check-in."],
+            urgent:["Urgent feedback","A caregiver has flagged a message as urgent."],
+            supply:["Supply request","A caregiver requested supplies or reported a low or empty item."]
+          };
+          const {pending}=await queue({});
+          for (const {id,kind,email} of pending) {
+            const [subject,body]=notices[kind];
+            const response=await fetch("https://api.resend.com/emails",{
+              method:"POST",redirect:"error",signal:AbortSignal.timeout(15000),
+              headers:{"Content-Type":"application/json",Authorization:"Bearer "+RESEND_API_KEY,
+                "Idempotency-Key":"caretaker-alert-v1-"+id},
+              body:JSON.stringify({from:FROM_EMAIL || "Caretaker <onboarding@resend.dev>",to:[email],
+                subject:"Caretaker · "+subject,
+                text:body+"\n\nOpen the bell in Caretaker to review the details.\nhttps://ruckuslabs.co/caretaker/admin.html#alerts"})
+            });
+            if (!response.ok) throw Error("Email provider refused delivery ("+response.status+")");
+            await queue({ack:id});
+          }
+          console.log("Queue processed.");
+          JS
