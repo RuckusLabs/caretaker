@@ -30,7 +30,7 @@ Exact coordinates stay with the shift in the private database and its backups. O
 
 ## Announcements
 
-In **Announcements → New announcement**, choose one caregiver or everyone currently on the roster, enter a message and post it. It will appear at their next sign-in, including their first sign-in if they are still setting up. A current session will not be interrupted. Posting an announcement does not create a push alert or email.
+In **Announcements → New announcement**, check one or more names under **Show to**. Use **Select all** to start with the whole roster, then uncheck anyone you want to leave out. **Clear all** resets the selection. Check the count, enter a message and post it. Only the selected caregivers will see it at their next sign-in, including their first sign-in if they are still setting up. Each person acknowledges it independently. Adding someone to the roster later does not add them to an existing announcement. A current session will not be interrupted. Posting an announcement does not create a push alert or email.
 
 **One time only** is the default. After **Got it**, the message stops on all devices. Choose **Every sign-in** to repeat until you end the announcement. **Got it** then dismisses it for that login and records the latest acknowledgement. Closing without acknowledging skips the message for this login only. Messages appear oldest first, before shift reminders.
 

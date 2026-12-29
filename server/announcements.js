@@ -33,27 +33,40 @@ export function announcements(store) {
     check(b.persistent === undefined || typeof b.persistent === 'boolean', 'Choose how often to show it.');
     check(b.title == null || typeof b.title === 'string', 'Enter a title.');
     const title = b.title?.trim() ? field(b.title, 100) : 'Message from your admin';
+    // Older clients send "one" or "all". The picker sends the exact IDs shown
+    // to the admin, even for Select all, so a roster change cannot widen delivery.
+    const selected = b.audience === 'one' ? [b.user] : b.audience === 'selected' ? b.users : undefined;
     check(
-      b.audience === 'all' || (b.audience === 'one' && Number.isSafeInteger(b.user)),
-      'Choose who should see this announcement.',
+      (b.audience === 'all' && b.users === undefined && b.user === undefined) ||
+        (Array.isArray(selected) &&
+          selected.length > 0 &&
+          selected.every((id) => Number.isSafeInteger(id) && id > 0) &&
+          new Set(selected).size === selected.length),
+      'Choose one or more caregivers.',
     );
     return transaction(() => {
-      const recipients = all(
-        'SELECT id FROM users WHERE archived=0 AND admin=0 AND (? OR id=?)',
-        Number(b.audience === 'all'),
-        b.user ?? 0,
+      const active = new Set(all('SELECT id FROM users WHERE archived=0 AND admin=0').map((row) => row.id));
+      const recipients = selected ?? [...active];
+      check(
+        recipients.length && recipients.every((id) => active.has(id)),
+        'Choose active caregivers only. Refresh the roster if someone was removed.',
       );
-      check(recipients.length, 'Choose an active caregiver.');
+      const audience =
+        recipients.length === active.size && b.audience !== 'one'
+          ? 'all'
+          : recipients.length === 1
+            ? 'one'
+            : 'selected';
       const id = run(
         'INSERT INTO announcements(title,body,created,audience,persistent) VALUES(?,?,?,?,?)',
         title,
         body,
         Date.now(),
-        b.audience,
+        audience,
         Number(b.persistent ?? false),
       ).lastInsertRowid;
-      for (const person of recipients)
-        run('INSERT INTO announcement_recipients(announcement,user) VALUES(?,?)', id, person.id);
+      for (const user of recipients)
+        run('INSERT INTO announcement_recipients(announcement,user) VALUES(?,?)', id, user);
       return { id, count: recipients.length };
     });
   }

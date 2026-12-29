@@ -688,7 +688,7 @@ function announcements() {
       list
         .map((a) => {
           const count = a.recipients.filter((r) => r.acknowledged).length;
-          const group = a.audience === 'all' ? 'All caregivers' : esc(a.recipients[0].name);
+          const group = a.audience === 'all' ? 'All caregivers' : a.recipients.map((r) => esc(r.name)).join(', ');
           return `<article class="card news">
         <div class="row between"><span class="tag ${count === a.recipients.length ? 'Stocked' : ''}">${count} of ${a.recipients.length} acknowledged</span>
         <small>${when(a.created)}</small></div>
@@ -707,21 +707,44 @@ function announcements() {
     }</div>`
   );
 }
+function wireRecipients(group) {
+  const boxes = [...group.querySelectorAll('input')];
+  const toggle = group.querySelector('button');
+  const count = group.querySelector('[role="status"]');
+  function update() {
+    const total = boxes.filter((box) => box.checked).length;
+    count.textContent = `${total} of ${boxes.length} selected`;
+    toggle.textContent = total === boxes.length ? 'Clear all' : 'Select all';
+    boxes[0].setCustomValidity(total ? '' : 'Select at least one caregiver.');
+  }
+  toggle.onclick = () => {
+    const select = !boxes.every((box) => box.checked);
+    for (const box of boxes) box.checked = select;
+    update();
+  };
+  group.onchange = update;
+  update();
+}
+
 Object.assign(ui.actions, {
   newAnnouncement() {
     modal(
       'New announcement',
       `<form data-form="announce">
-      <label>Show to<select name="audience" required>
-        <option value="">Choose who will see this</option>
-        <option value="all">All current caregivers (${ui.data.people.length})</option>
-        ${options(ui.data.people)}</select></label>
+      <div class="recipients" role="group" aria-labelledby="show-to">
+        <div class="row"><b id="show-to">Show to</b><small role="status"></small>
+          <button type="button" class="text">Select all</button></div>
+        <div class="recipient-options">
+          ${ui.data.people.map((p) => `<label><input type="checkbox" name="recipient" value="${p.id}"><span>${esc(p.name)}</span></label>`).join('')}
+        </div>
+      </div>
       ${frequencyField()}
       <label>Title (optional)<input name="title" maxlength="100" placeholder="Message from your admin"></label>
       <label>Message<textarea required name="body" rows="5" maxlength="2000" placeholder="What should they know?"></textarea></label>
       <small>Starts at the next sign-in. No push notification or email will be sent.</small>
       ${footer('Post announcement')}</form>`,
     );
+    wireRecipients(dialog.querySelector('.recipients'));
   },
   changeFrequency({ id }) {
     const item = ui.data.announcements.find((a) => a.id === Number(id));
@@ -750,15 +773,15 @@ ui.forms.frequency = (b) =>
     { id: Number(b.id), persistent: b.frequency === 'always' },
     'Frequency updated',
   );
-ui.forms.announce = async ({ frequency, ...b }) => {
-  const all = b.audience === 'all';
+ui.forms.announce = async ({ frequency, title, body }) => {
   await ui.save(
     'announce',
     {
-      ...b,
+      title,
+      body,
       persistent: frequency === 'always',
-      audience: all ? 'all' : 'one',
-      user: all ? undefined : Number(b.audience),
+      audience: 'selected',
+      users: chosen('recipient'),
     },
     'Posted for next sign-in',
   );

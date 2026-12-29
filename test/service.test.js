@@ -452,3 +452,71 @@ test('Repeating announcements are per sign-in, with independent dismissals and c
   assert.equal(await next(c), null);
   assert.equal(store.one('SELECT count(*) n FROM outbox').n, 0);
 });
+
+test('Selected caregivers receive one shared announcement with private, independent receipts', async (t) => {
+  const { client, store, out } = await setup(t, { webOrigin });
+  const a = client(webOrigin),
+    c = client(webOrigin),
+    d = client(webOrigin),
+    excluded = client(webOrigin);
+  await a('admin-login', admin);
+  const invites = [];
+  for (const [index, name] of ['Ada', 'Bea', 'Cal', 'Dan'].entries()) {
+    const phone = '202555011' + index;
+    const invite = await a('person', { ...person, name, phone });
+    invites.push({ ...invite, last: phone.slice(-4), pin: '1122' });
+  }
+  const { people, user: owner } = await a('state');
+  const [ada, bea, cal, dan] = people.map((p) => p.id);
+  await a('person', { id: dan, action: 'archive' });
+  await c('login', invites[0]);
+  const message = { audience: 'selected', users: [cal, ada], body: 'For two caregivers' };
+  await c('announce', message, 403);
+  for (const users of [[], null, ada, [ada, ada], [ada, dan], [ada, owner.id], [ada, 9999], [ada, '2']])
+    await a('announce', { ...message, users }, 400);
+  assert.equal((await a('state')).announcements.length, 0);
+  const notice = await a('announce', message);
+  assert.equal(notice.count, 2);
+  assert.equal((await c('state')).announcement, null);
+  const active = async () => (await a('state')).announcements.find((item) => item.id === notice.id);
+  assert.deepEqual(
+    (await active()).recipients.map((r) => r.name),
+    ['Ada', 'Cal'],
+  );
+  await excluded('login', invites[1]);
+  assert.equal((await excluded('state')).announcement, null);
+  await excluded('acknowledge', { id: notice.id }, 404);
+  await c('logout', {});
+  await c('login', invites[0]);
+  await d('login', invites[2]);
+  for (const who of [c, d]) {
+    const delivered = (await who('state')).announcement;
+    assert.equal(delivered.id, notice.id);
+    assert.equal(delivered.recipients, undefined);
+  }
+  await c('acknowledge', { id: notice.id });
+  assert.equal((await c('state')).announcement, null);
+  assert.equal((await d('state')).announcement.id, notice.id);
+  assert.deepEqual(
+    (await active()).recipients.map((r) => !!r.acknowledged),
+    [true, false],
+  );
+  await d('acknowledge', { id: notice.id });
+  await a('announcement-frequency', { id: notice.id, persistent: true });
+  for (const [index, who] of [c, excluded, d].entries()) {
+    await who('logout', {});
+    await who('login', invites[index]);
+    assert.equal((await who('state')).announcement?.id, index === 1 ? undefined : notice.id);
+  }
+  await a('end-announcement', { id: notice.id });
+  const solo = await a('announce', { ...message, users: [bea] });
+  const everyone = await a('announce', { ...message, users: [cal, bea, ada] });
+  assert.equal(solo.count, 1);
+  assert.equal(everyone.count, 3);
+  assert.deepEqual(
+    (await a('state')).announcements.map((n) => n.audience),
+    ['all', 'one'],
+  );
+  assert.equal(store.one('SELECT count(*) n FROM outbox').n, 0);
+  assert.equal(out.length, 0);
+});

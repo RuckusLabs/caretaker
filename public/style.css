@@ -2387,6 +2387,46 @@ input:read-only[type='date'] {
   line-height: 1.6;
   overflow-wrap: anywhere;
 }
+.recipients .row {
+  font-size: 14px;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.recipients small {
+  margin: 0;
+}
+.recipients .text {
+  margin-left: auto;
+  min-height: 44px;
+}
+.recipient-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  max-height: max(112px, min(32svh, 236px));
+  overflow-y: auto;
+}
+.recipient-options label {
+  display: flex;
+  align-items: center;
+  min-height: 46px;
+  margin: 0;
+  padding: 9px 10px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  cursor: pointer;
+  font-weight: 550;
+}
+.recipient-options input {
+  margin: 0;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+.recipient-options label:has(:checked) {
+  border-color: var(--leaf);
+  background: var(--soft);
+  color: var(--green);
+}
 .news-list {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
