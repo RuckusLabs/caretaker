@@ -1,14 +1,38 @@
 name: Deliver caretaker alerts
 on:
   workflow_dispatch:
+    inputs:
+      verify_only:
+        description: Verify queue connectivity without sending mail
+        type: boolean
+        default: true
 
 permissions: {}
 concurrency:
   group: caretaker-outbox
   cancel-in-progress: false
 jobs:
+  verify:
+    if: inputs.verify_only && github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Check connectivity without reading or delivering notices
+        env:
+          QUEUE_URL: ${{ secrets.CARETAKER_MAIL_URL }}
+          QUEUE_KEY: ${{ secrets.CARETAKER_MAIL_KEY }}
+        run: |
+          node --input-type=module <<'JS'
+          const response=await fetch(process.env.QUEUE_URL,{
+            method:"POST",redirect:"error",signal:AbortSignal.timeout(20000),
+            headers:{Authorization:"Bearer "+process.env.QUEUE_KEY,"Content-Type":"application/json"},
+            body:JSON.stringify({verifyOnly:true})
+          });
+          if(!response.ok || !(await response.json()).ok) throw Error("Queue connectivity check failed: "+response.status);
+          console.log("Verified the connection. No mail requested.");
+          JS
   deliver:
-    if: github.ref_name == github.event.repository.default_branch
+    if: inputs.verify_only == false && github.ref_name == github.event.repository.default_branch
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
