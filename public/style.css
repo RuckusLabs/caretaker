@@ -1201,6 +1201,30 @@ body:has(dialog[open]) {
     grid-column: 1/-1;
   }
 }
+@media (max-width: 720px), (max-width: 1024px) and (max-height: 500px) {
+  header .brand,
+  header:has(.brand:only-child) {
+    display: none;
+  }
+  .login header {
+    justify-content: flex-end;
+  }
+  .admin-link {
+    min-height: 44px;
+  }
+  .signed header {
+    flex-wrap: nowrap;
+    min-height: 66px;
+  }
+  .signed nav {
+    order: 0;
+    flex: 1;
+    min-width: 0;
+  }
+  .account {
+    flex-shrink: 0;
+  }
+}
 @media (max-width: 720px) {
   header,
   main,
@@ -1216,15 +1240,7 @@ body:has(dialog[open]) {
   }
   .login header {
     padding-top: env(safe-area-inset-top);
-    min-height: calc(70px + env(safe-area-inset-top));
-  }
-  .brand {
-    font-size: 25px;
-    gap: 7px;
-  }
-  .brand img {
-    width: 32px;
-    height: 32px;
+    min-height: calc(52px + env(safe-area-inset-top));
   }
   .admin-link {
     font-size: 14px;
@@ -1269,7 +1285,7 @@ body:has(dialog[open]) {
     position: relative;
     z-index: 1;
     width: min(calc(100% - 44px), 420px);
-    padding: clamp(16px, 4svh, 48px) 0 0;
+    padding: clamp(8px, 1.5svh, 20px) 0 0;
   }
   .login-box .date {
     font-size: 14px;
@@ -1309,14 +1325,17 @@ body:has(dialog[open]) {
     padding: 0;
   }
   .signed header {
-    gap: 10px;
-    padding: 13px 0 9px;
+    gap: 6px;
+    padding: calc(10px + env(safe-area-inset-top)) 0 10px;
+  }
+  .account {
+    gap: 6px;
   }
   nav {
     gap: 0;
   }
   nav button {
-    padding: 11px 13px;
+    padding: 11px 9px;
     font-size: 14px;
   }
   .page-title {
@@ -1488,16 +1507,22 @@ body:has(dialog[open]) {
     font-size: 14px;
   }
 }
-@media (max-width: 375px) {
-  .brand {
-    font-size: 22px;
+@media (max-width: 389px) {
+  .signed header {
+    width: calc(100% - 16px);
+    gap: 4px;
   }
-  .admin-link {
-    font-size: 13px;
+  .account {
+    gap: 4px;
   }
   nav button {
     font-size: 13px;
-    padding: 10px;
+    padding: 11px 5px;
+  }
+}
+@media (max-width: 375px) {
+  .admin-link {
+    font-size: 13px;
   }
   .work .between:first-child .icon {
     display: none;
@@ -2408,12 +2433,6 @@ input:read-only[type='date'] {
   }
 }
 @media (max-width: 720px) and (max-height: 700px) {
-  .login header {
-    min-height: calc(58px + env(safe-area-inset-top));
-  }
-  .login-box {
-    padding-top: 14px;
-  }
   .login-box .date {
     display: none;
   }
@@ -2442,13 +2461,6 @@ input:read-only[type='date'] {
   }
   .login header {
     min-height: 50px;
-  }
-  .login .brand {
-    font-size: 23px;
-  }
-  .login .brand img {
-    width: 30px;
-    height: 30px;
   }
   .login main {
     display: block;
