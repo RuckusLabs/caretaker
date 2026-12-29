@@ -1,12 +1,14 @@
 import { check, field } from './auth.js';
 import { checklist, instant, optional, phoenix, supplies, templates, windows } from './store.js';
 
+import { announcements } from './announcements.js';
 import { locations } from './location.js';
 import { date, days, kind, offset, weekday, savePlan, ensureSchedule } from './schedule.js';
 
 export function care(store, alerts) {
   const { one, all, run, transaction } = store;
   const location = locations(store);
+  const notices = announcements(store);
   const routines = () => JSON.parse(one("SELECT value FROM settings WHERE key='routines'").value);
   const tasks = (id) => all('SELECT * FROM tasks WHERE shift=? ORDER BY id', id);
   // Show a same-day completion from another shift without assigning credit to the wrong caregiver.
@@ -49,7 +51,7 @@ export function care(store, alerts) {
       pushKey: alerts.publicKey,
       messages: all(
         `SELECT m.*,o.id AS mail,o.kind,o.sent,o.attempts FROM messages m LEFT JOIN outbox o ON o.message=m.id
-        WHERE m.user=? ORDER BY m.id DESC LIMIT 100`,
+        WHERE m.user=? AND m.deleted IS NULL ORDER BY m.id DESC LIMIT 100`,
         user.id,
       ),
       devices: all('SELECT endpoint FROM subscriptions WHERE user=?', user.id).map((s) => s.endpoint),
@@ -70,6 +72,7 @@ export function care(store, alerts) {
       ),
     };
     if (!user.admin) {
+      status.announcement = notices.next(user);
       const active = open(user.id);
       status.active = active ? { ...active, tasks: shiftTasks(active) } : null;
       status.schedule = all(
@@ -83,6 +86,7 @@ export function care(store, alerts) {
         user.id,
       );
     } else {
+      status.announcements = notices.list();
       status.hasHome = !!location.home();
       status.templates = templates(store);
       status.checklists = Object.fromEntries(
@@ -150,6 +154,9 @@ export function care(store, alerts) {
     return { id };
   }
   function update(path, user, b) {
+    if (path === 'announce' && user.admin) return notices.publish(b);
+    if (path === 'end-announcement' && user.admin) return notices.end(b);
+    if (path === 'acknowledge' && !user.admin) return notices.acknowledge(user, b);
     if (path === 'home' && user.admin) return location.home() || {};
     if (path === 'set-home' && user.admin) return location.saveHome(b);
     if (path === 'location-details' && user.admin) return location.details(b);
@@ -173,10 +180,21 @@ export function care(store, alerts) {
       return { ok: true };
     }
     if (path === 'subscribe') return alerts.subscribe(user.id, b);
+    if (path === 'delete-notification' && user.admin) {
+      // Preserve the event key in the outbox so recurring checks cannot reissue it.
+      check(
+        Number.isSafeInteger(b.id) &&
+          run('UPDATE messages SET deleted=? WHERE user=? AND id=? AND deleted IS NULL', Date.now(), user.id, b.id)
+            .changes,
+        'Notification unavailable.',
+        404,
+      );
+      return { ok: true };
+    }
     if (path === 'seen') {
       if (!user.admin) run('UPDATE messages SET seen=1 WHERE user=?', user.id);
       else {
-        const item = one('SELECT * FROM messages WHERE user=? AND id=?', user.id, b.id ?? 0);
+        const item = one('SELECT * FROM messages WHERE user=? AND id=? AND deleted IS NULL', user.id, b.id ?? 0);
         check(item, 'Notification unavailable.', 404);
         run('UPDATE messages SET seen=1 WHERE user=? AND id=?', user.id, item.id);
         return item;

@@ -5,6 +5,8 @@ import {
   cap,
   kindIcon,
   money,
+  when,
+  format,
   time,
   shortDay,
   dayLabel,
@@ -21,7 +23,7 @@ import {
   ask,
   taskList,
   requiredTask,
-  getPosition,
+  locationChoice,
   recentCare,
   timeFields,
   addDay,
@@ -166,7 +168,7 @@ function daily(e, full = false) {
       extras.filter((t) => t.done),
     ) +
     (extras.some((t) => !t.done)
-      ? `<details class="optional-tasks"><summary>As needed</summary>${taskList(extras.filter((t) => !t.done))}</details>`
+      ? `<details class="optional-tasks"><summary>${icon('plus')} As needed</summary><div class="detail-body">${taskList(extras.filter((t) => !t.done))}</div></details>`
       : '');
   const recurring =
     e.series && full
@@ -185,7 +187,7 @@ function daily(e, full = false) {
     ${s?.exited ? `<small class="worked">Time worked · ${duration(s.exited - s.entered)}</small>` : ''}
     <div class="row between task-meter"><b>${s ? 'Checklist' : 'Planned checklist'}</b><span>${count}</span></div>
     ${s ? `<progress aria-label="Checklist progress" value="${done.length}" max="${checklist.length}"></progress>` : ''}
-    ${full ? notes + details : `<details class="shift-details"><summary>Tasks${s?.notes ? ' & notes' : ''}</summary>${notes}${details}</details>`}
+    ${full ? notes + details : `<details class="shift-details"><summary>${icon('list-checks')} Tasks${s?.notes ? ' & notes' : ''}</summary><div class="detail-body">${notes}${details}</div></details>`}
     ${actions}
   </article>`;
 }
@@ -348,11 +350,11 @@ export async function loadReport() {
       <p>Each shift rounds to the nearest hour. Exactly 30 minutes rounds down.</p>
       <h3>Completed shifts</h3>${shifts
         .map(
-          (
-            s,
-          ) => `<details><summary>${esc(s.name)} · ${shortDay(s.day)} · ${time(s.entered)} – ${time(s.exited)}</summary>
-        <p>${duration(s.exited - s.entered)} · ${money(s.rate)}/hr · ${money(s.hours * s.rate)}</p>${taskList(s.tasks)}
-        ${s.notes ? `<p class="note">${esc(s.notes)}</p>` : ''}</details>`,
+          (s) => `<details class="report-shift">
+        <summary>${kindIcon(s.kind)}<span>${esc(s.name)} · ${shortDay(s.day)}<small>${time(s.entered)} – ${time(s.exited)}</small></span>
+        <b>${money(s.hours * s.rate)}</b></summary>
+        <div class="detail-body"><small>${duration(s.exited - s.entered)} worked · ${money(s.rate)}/hr</small>${taskList(s.tasks)}
+        ${s.notes ? `<p class="note">${esc(s.notes)}</p>` : ''}</div></details>`,
         )
         .join('')}`;
   } catch (e) {
@@ -360,7 +362,7 @@ export async function loadReport() {
   }
 }
 export function admin() {
-  return { calendar, team, lists, report }[ui.tab]();
+  return { calendar, team, lists, announcements, report }[ui.tab]();
 }
 
 function invitation(code) {
@@ -612,8 +614,10 @@ Object.assign(ui.actions, {
   },
   async locate() {
     const form = $('dialog form[data-form="home"]');
+    const choice = await locationChoice('home');
+    if (!choice) return;
     $('#pin-accuracy').textContent = 'Getting your location…';
-    const r = await getPosition();
+    const r = await choice.position;
     if (!dialog.open || !form.isConnected) return;
     if (r.error) {
       accuracyLabel();
@@ -658,5 +662,68 @@ ui.forms.home = async (b) => {
       radius: Math.round(Number(b.radius) * 5280),
     },
     'Home location saved',
+  );
+};
+
+function announcements() {
+  const list = ui.data.announcements || [];
+  const add = ui.data.people.length
+    ? `<button class="primary" data-action="newAnnouncement">${icon('plus')} New announcement</button>`
+    : addPerson;
+  return (
+    page('Announcements', add) +
+    `<p class="lead">Show a message at the next sign-in. It stays available until the caregiver taps “Got it” or you end it.</p>
+    <div class="news-list">${
+      list
+        .map((a) => {
+          const count = a.recipients.filter((r) => r.acknowledged).length;
+          const group = a.audience === 'all' ? 'All caregivers' : esc(a.recipients[0].name);
+          return `<article class="card news">
+        <div class="row between"><span class="tag ${count === a.recipients.length ? 'Stocked' : ''}">${count} of ${a.recipients.length} acknowledged</span>
+        <small>${when(a.created)}</small></div>
+        <h2>${esc(a.title)}</h2><small>${group} · ${format(a.created, { month: 'short', day: 'numeric', year: 'numeric' })} · ${time(a.created)}</small>
+        <p class="note">${esc(a.body)}</p>
+        <details><summary>${icon('users-round')} Acknowledgments</summary><div class="detail-body">
+          ${a.recipients.map((r) => `<div class="row between"><b>${esc(r.name)}</b><small>${r.acknowledged ? 'Got it · ' + when(r.acknowledged) : r.archived ? 'Removed' : 'Waiting'}</small></div>`).join('')}
+        </div></details>
+        <button class="text" data-action="endAnnouncement" data-id="${a.id}">End announcement</button>
+      </article>`;
+        })
+        .join('') ||
+      `<section class="card news-empty"><span class="circle">${icon('megaphone')}</span><h2>No active announcements</h2>
+    <p>${ui.data.people.length ? 'Create one for a caregiver or the whole team.' : 'Add a caregiver to get started.'}</p></section>`
+    }</div>`
+  );
+}
+Object.assign(ui.actions, {
+  newAnnouncement() {
+    modal(
+      'New announcement',
+      `<form data-form="announce">
+      <label>Show to<select name="audience" required>
+        <option value="">Choose who will see this</option>
+        <option value="all">All current caregivers (${ui.data.people.length})</option>
+        ${options(ui.data.people)}</select></label>
+      <label>Title (optional)<input name="title" maxlength="100" placeholder="Message from your admin"></label>
+      <label>Message<textarea required name="body" rows="5" maxlength="2000" placeholder="What should they know?"></textarea></label>
+      <small>Appears at the next sign-in. No push notification or email will be sent.</small>
+      ${footer('Post announcement')}</form>`,
+    );
+  },
+  endAnnouncement({ id }) {
+    ask(
+      'End announcement?',
+      'This removes the announcement from the active list and stops it appearing at sign-in.',
+      'End announcement',
+      () => ui.save('end-announcement', { id: Number(id) }, 'Announcement ended'),
+    );
+  },
+});
+ui.forms.announce = async (b) => {
+  const all = b.audience === 'all';
+  await ui.save(
+    'announce',
+    { ...b, audience: all ? 'all' : 'one', user: all ? undefined : Number(b.audience) },
+    'Posted for next sign-in',
   );
 };

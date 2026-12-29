@@ -19,7 +19,7 @@ export function mailQueue(store, { mailKey, dispatch } = {}) {
     if (running || !mailKey) return;
     const pending = all(
       `SELECT o.id,o.attempts FROM outbox o JOIN messages m ON m.id=o.message
-       WHERE o.sent IS NULL AND m.seen=0 AND o.created<=? AND o.retry<=? ORDER BY o.id LIMIT 20`,
+       WHERE o.sent IS NULL AND m.seen=0 AND m.deleted IS NULL AND o.created<=? AND o.retry<=? ORDER BY o.id LIMIT 20`,
       now - grace,
       now,
     );
@@ -60,7 +60,7 @@ export function mailQueue(store, { mailKey, dispatch } = {}) {
     }
     const pending = all(
       `SELECT o.id,o.kind,u.email FROM outbox o JOIN messages m ON m.id=o.message JOIN users u ON u.id=m.user AND u.admin=1
-      WHERE o.sent IS NULL AND m.seen=0 AND o.created<=? ORDER BY o.id LIMIT 20`,
+      WHERE o.sent IS NULL AND m.seen=0 AND m.deleted IS NULL AND o.created<=? ORDER BY o.id LIMIT 20`,
       now - grace,
     );
     return { pending };

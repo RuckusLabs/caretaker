@@ -245,3 +245,116 @@ test('Missed shift push at 30 min, email at 45, read receipts cancel individual 
   assert.ok((await a('state')).messages.some((m) => m.body.includes('Private detail')));
   assert.ok(!(await c('state')).messages.some((m) => m.body.includes('Private detail')));
 });
+
+test('Announcements appear at the next login, are isolated by recipient, and stay acknowledged across devices', async (t) => {
+  const { client, store, out } = await setup(t, { webOrigin });
+  const adminClient = client(webOrigin),
+    one = client(webOrigin),
+    two = client(webOrigin),
+    device = client(webOrigin);
+  await adminClient('admin-login', admin);
+  const invite = await adminClient('person', person);
+  await one('login', { ...first, ...invite });
+  const { user } = await one('state');
+  const invited = await adminClient('person', { ...person, name: 'Worker Two', phone: '2025550101' });
+  await one('announce', { audience: 'all', body: 'No' }, 403);
+  await adminClient('announce', { audience: 'one', user: 9999, body: 'Invalid' }, 400);
+  await adminClient('announce', { audience: 'all', body: ' ' }, 400);
+  await adminClient('announce', { audience: 'any', body: 'Invalid' }, 400);
+  const privateNote = await adminClient('announce', {
+    audience: 'one',
+    user: user.id,
+    title: 'Shift note',
+    body: 'Private note',
+  });
+  const everyone = await adminClient('announce', { audience: 'all', body: 'Hello team' });
+  assert.equal(privateNote.count, 1);
+  assert.equal(everyone.count, 2);
+  assert.equal((await one('state')).announcement, null);
+  await one('acknowledge', { id: privateNote.id }, 404);
+  await one('end-announcement', { id: everyone.id }, 403);
+  const secondLogin = { last: '0101', pin: '2222' };
+  await two('login', { ...secondLogin, ...invited });
+  const secondState = await two('state');
+  assert.equal(secondState.announcement.body, 'Hello team');
+  assert.doesNotMatch(JSON.stringify(secondState), /Private note|recipients|announcements/);
+  await two('acknowledge', { id: privateNote.id }, 404);
+  await two('acknowledge', { id: everyone.id });
+  assert.equal((await two('state')).announcement, null);
+  await one('logout', {});
+  await one('login', first);
+  assert.equal((await one('state')).announcement.title, 'Shift note');
+  await one('logout', {});
+  await one('login', first);
+  assert.equal((await one('state')).announcement.body, 'Private note');
+  await one('acknowledge', { id: privateNote.id });
+  await device('login', first);
+  assert.equal((await device('state')).announcement.id, everyone.id);
+  await device('acknowledge', { id: everyone.id });
+  assert.equal((await one('state')).announcement, null);
+  const active = (await adminClient('state')).announcements;
+  assert.equal(active.length, 2);
+  assert.ok(active.every((a) => a.recipients.every((r) => r.acknowledged)));
+  const retired = await adminClient('announce', { audience: 'all', body: 'Expired' });
+  await adminClient('end-announcement', { id: retired.id });
+  await two('logout', {});
+  await two('login', secondLogin);
+  assert.equal((await two('state')).announcement, null);
+  assert.equal((await adminClient('state')).announcements.length, 2);
+  assert.equal(store.one('SELECT count(*) n FROM outbox').n, 0);
+  assert.equal(out.length, 0);
+});
+
+test('Only the admin can delete their own notifications and deletion cancels only that email', async (t) => {
+  let dispatches = 0;
+  const { client, notifications, store } = await setup(t, {
+    mailKey: 'testing',
+    dispatch: (done) => {
+      dispatches++;
+      done();
+    },
+  });
+  const a = client(),
+    otherDevice = client(),
+    c = client();
+  await a('admin-login', admin);
+  await otherDevice('admin-login', admin);
+  await c('login', { ...first, ...(await a('person', person)) });
+  const day = '2098-04-01';
+  await a('plan', { day, user: (await c('state')).user.id, kind: 'morning', start: '08:00', end: '13:00' });
+  const cutoff = instant(day, '08:30');
+  notifications.tick(cutoff);
+  const { id } = (await a('state')).messages.find((m) => m.kind === 'missed');
+  const own = (await c('state')).messages[0].id;
+  await c('delete-notification', { id }, 403);
+  await c('delete-notification', { id: own }, 403);
+  await a('delete-notification', { id: own }, 404);
+  assert.equal((await a('state')).messages[0].seen, 0);
+  await a('delete-notification', { id });
+  await otherDevice('seen', { id }, 404);
+  await otherDevice('delete-notification', { id }, 404);
+  notifications.tick(cutoff + 900000);
+  assert.equal(dispatches, 0);
+  assert.equal((await otherDevice('state')).messages.length, 0);
+  assert.equal((await c('state')).messages[0].id, own);
+  assert.equal(store.one('SELECT count(*) AS n FROM schedule').n, 1);
+  await c('feedback', { category: 'urgent', message: 'Check this' });
+  await c('feedback', { category: 'supply', message: 'Stock request' });
+  await c('feedback', { category: 'normal', message: 'Regular feedback' });
+  const [regular, supply, urgent] = (await a('state')).messages;
+  await a('seen', { id: regular.id });
+  await a('delete-notification', { id: regular.id });
+  const due = cutoff + 900000;
+  notifications.mail.flush(due);
+  assert.equal(dispatches, 1);
+  await a('delete-notification', { id: urgent.id });
+  const pending = notifications.mail.exchange('Bearer testing', {}, due).pending;
+  assert.deepEqual(
+    pending.map((m) => m.kind),
+    ['supply'],
+  );
+  assert.deepEqual(
+    (await otherDevice('state')).messages.map((m) => [m.id, m.seen]),
+    [[supply.id, 0]],
+  );
+});

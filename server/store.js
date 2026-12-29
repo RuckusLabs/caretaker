@@ -66,6 +66,15 @@ export function openStore(file) {
     CREATE TABLE IF NOT EXISTS limits (
       key TEXT PRIMARY KEY, attempts INTEGER NOT NULL, expires INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS announcements (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, body TEXT NOT NULL,
+      created INTEGER NOT NULL, audience TEXT NOT NULL, ended INTEGER
+    );
+    CREATE TABLE IF NOT EXISTS announcement_recipients (
+      announcement INTEGER NOT NULL REFERENCES announcements, user INTEGER NOT NULL REFERENCES users,
+      acknowledged INTEGER, PRIMARY KEY(announcement,user)
+    );
+    CREATE INDEX IF NOT EXISTS pending_announcements ON announcement_recipients(user,announcement) WHERE acknowledged IS NULL;
     CREATE TABLE IF NOT EXISTS templates (kind TEXT PRIMARY KEY, items TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS weekly_series (
       id INTEGER PRIMARY KEY, user INTEGER NOT NULL REFERENCES users,
@@ -128,6 +137,8 @@ export function openStore(file) {
     )
       db.exec('ALTER TABLE ' + table + ' ADD COLUMN ' + name + ' ' + definition);
   }
+  column('sessions', 'announcement_through', 'INTEGER NOT NULL DEFAULT 0');
+  column('messages', 'deleted', 'INTEGER');
   // Only new clock events should generate location notifications.
   column('location_checks', 'needs_review', 'INTEGER NOT NULL DEFAULT 0');
   db.exec('CREATE INDEX IF NOT EXISTS location_review ON location_checks(needs_review) WHERE needs_review=1');

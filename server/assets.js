@@ -14,6 +14,7 @@ for (const name of [
   'elsie.webp',
   'share.jpg',
   'mark.svg',
+  'arch-48.png',
   'icon-192.png',
   'icon-512.png',
   'cats-48.png',
@@ -22,6 +23,7 @@ for (const name of [
   'cats-512.png',
 ])
   asset(name, 'public/' + name);
+asset('chevron-down.svg', 'node_modules/lucide-static/icons/chevron-down.svg');
 for (const font of ['fraunces', 'dm-sans'])
   asset(
     font + '.woff2',
@@ -53,8 +55,8 @@ const svg = (names) =>
 files.set(
   '/icons.svg',
   svg(
-    'arrow-right arrow-left arrow-up-right check chevron-left chevron-right chevron-down map-pin locate-fixed sun sunrise moon repeat bed-double clock-3 bell bell-ring bell-off calendar-days calendar-plus list-checks log-out home heart lock-keyhole shield-check user-round users-round plus x bath cat shopping-basket shopping-cart pencil settings trash-2 package circle-check copy key-round clipboard-list house heart-handshake timer play square-check-big inbox archive refresh-cw circle-help circle-alert smartphone milk hand index-finger'
-      .split(' ')
-      .filter((n) => icons[n]),
+    'arrow-right arrow-left arrow-up-right check chevron-left chevron-right chevron-down map-pin locate-fixed megaphone sun sunrise moon repeat bed-double clock-3 bell bell-ring bell-off calendar-days calendar-plus list-checks log-out heart lock-keyhole shield-check user-round users-round plus x bath cat shopping-basket shopping-cart pencil settings trash package circle-check copy key-round clipboard-list house heart-handshake timer play square-check-big inbox archive refresh-cw smartphone milk hand'.split(
+      ' ',
+    ),
   ),
 );

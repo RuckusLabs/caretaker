@@ -22,13 +22,21 @@ The admin can tap the result beneath a clock time to see distance, radius, repor
 
 Exact coordinates stay with the shift in the private database and its backups. Only the admin can retrieve them from the app. They are excluded from calendar summaries, payroll reports, notifications and email.
 
+## Announcements
+
+In **Announcements → New announcement**, choose one caregiver or everyone currently on the roster, enter a message and post it. It will appear at their next sign-in, including their first sign-in if they are still setting up. A current session will not be interrupted. Posting an announcement does not create a push alert or email.
+
+**Got it** records an acknowledgement across devices. Closing the message without acknowledging leaves it pending. Messages appear oldest first, before any shift checklist prompts. Check the recipient list for acknowledgements. **End announcement** removes it from the active list and stops future delivery.
+
 ## Notifications
 
-Open the bell on a personal device to enable Web Push. On iPhone or iPad, first add the site to the Home Screen and open it from there. Notifications stay enabled after sign-out until disabled. A caregiver gets assignment changes, a reminder 15 minutes before a planned shift and a clock-out reminder at its end. If still clocked in 15 minutes after the end, the caregiver gets one follow-up. Unscheduled shifts use the default end time. These reminders never clock anyone out automatically.
+Open the bell on a personal device to enable Web Push. A short explanation appears before the device permission prompt. Choosing **Not now** leaves notifications off. The location prompt at each clock event also explains why a reading is requested and lets the caregiver continue without sharing. On iPhone or iPad, first add the site to the Home Screen and open it from there. Notifications stay enabled after sign-out until disabled. A caregiver gets assignment changes, a reminder 15 minutes before a planned shift and a clock-out reminder at its end. If still clocked in 15 minutes after the end, the caregiver gets one follow-up. Unscheduled shifts use the default end time. These reminders never clock anyone out automatically.
 
 The admin receives an in-app alert and optional Web Push for urgent feedback, urgent shift notes, explicit supply requests, stock changing to Low or Out, and a scheduled shift without a check-in after 30 minutes. Each caregiver clock-in and clock-out also triggers an admin alert if the device is outside the configured radius or no usable location is received. The app distinguishes skipped sharing, denied permission, failed readings and timeouts. A reading that overlaps the boundary stays uncertain. If the device disconnects before sending a reading, the server waits one minute, then alerts on its next check. Admin-assisted clock-outs are exempt. These checks apply to new clock events only.
 
 Open the individual alert to mark it read. Viewing the notification list leaves other alerts unread. After 15 minutes unread, the service queues a generic email to the admin. A missed shift therefore becomes eligible for email 45 minutes after its planned start. The worker checks every 30 seconds and rechecks unread status before releasing email to the delivery job. The message details stay inside the app.
+
+Admins can delete an individual alert from the bell menu or its detail view. Confirming removes it from the inbox across devices and cancels email still waiting in the queue. Email already released for delivery cannot be recalled. The database keeps the original record and event key so the same alert cannot recur. Shift and supply records are unaffected.
 
 Delivery depends on the host, network, browser permissions, GitHub Actions and Resend. It can be delayed. Use direct contact for emergencies.
 

@@ -74,7 +74,7 @@ export async function api(path, data, signal) {
   if (path === 'logout' || (path.startsWith('state') && !result.user)) sessionStorage.removeItem(storageKey);
   if (!res.ok) {
     if (res.status === 401 && ui.data?.user) location.replace('./');
-    throw new Error(result.error);
+    throw Object.assign(new Error(result.error), { status: res.status });
   }
   return result;
 }
@@ -108,7 +108,7 @@ export const timeFields = (
 
 // One reading per explicit user action. Some browsers leave permission prompts open
 // beyond the geolocation timeout, so also bound the wait for the whole request.
-export function getPosition() {
+function getPosition() {
   return new Promise((resolve) => {
     const timer = setTimeout(() => finish({ error: 'timeout' }), 15000);
     function finish(result) {
@@ -162,4 +162,73 @@ export function recentCare(compact = false) {
       </div></div>`;
     })
     .join('')}</div>`;
+}
+
+// Keep the underlying shift notes and settings form intact if the user goes back.
+// Run the actual browser request directly on the confirmation tap, including on iOS.
+function permissionChoice({ symbol, title, description, detail, yes, no, request, skip }) {
+  return new Promise((resolve, reject) => {
+    const prompt = document.createElement('dialog');
+    prompt.className = 'permission-choice';
+    prompt.setAttribute('aria-labelledby', 'why-title');
+    prompt.innerHTML = `<div class="row between"><span class="circle">${icon(symbol)}</span>
+      <button class="bare round" type="button" aria-label="Cancel">${icon('x')}</button></div>
+      <h2 id="why-title">${title}</h2><p>${description}</p><small>${detail}</small>
+      <button type="button" class="primary wide">${yes}</button>
+      <button type="button" class="secondary wide">${no}</button>`;
+    document.body.append(prompt);
+    prompt.addEventListener(
+      'close',
+      () => {
+        prompt.remove();
+        resolve(null);
+      },
+      { once: true },
+    );
+    prompt.querySelector('.bare').onclick = () => prompt.close();
+    prompt.querySelector('.secondary').onclick = () => {
+      resolve(skip ?? null);
+      prompt.close();
+    };
+    prompt.querySelector('.primary').onclick = () => {
+      try {
+        resolve(request());
+      } catch (err) {
+        reject(err);
+      } finally {
+        prompt.close();
+      }
+    };
+    prompt.showModal();
+  });
+}
+export function locationChoice(phase) {
+  const home = phase === 'home';
+  return permissionChoice({
+    symbol: 'map-pin',
+    title: home ? 'Set the home pin?' : 'Why share your location?',
+    description: home
+      ? 'Use your location once to set the center of the home area. Only continue if you’re at the home.'
+      : `When you clock ${phase}, your location helps your admin check that you’re at the home.`,
+    detail: home
+      ? 'You can review the pin before saving.'
+      : 'Caretaker saves one reading with your shift. There’s no background tracking. Your admin is alerted if you’re outside the home area or no reading is received.',
+    yes: home ? 'Use my location' : `Clock ${phase} & share location`,
+    no: home ? 'Enter coordinates myself' : `Clock ${phase} without location`,
+    request: () => ({ position: getPosition() }),
+    skip: home ? null : { position: null },
+  });
+}
+export function notificationChoice(admin) {
+  return permissionChoice({
+    symbol: 'bell-ring',
+    title: admin ? 'Get care alerts?' : 'Want shift reminders?',
+    description: admin
+      ? 'Get alerts about missed check-ins, location issues, urgent feedback and supply requests.'
+      : 'We’ll remind you 15 minutes before your shift starts and when it’s time to clock out. If you’re still clocked in 15 minutes later, we’ll remind you again.',
+    detail: 'Use your own device. Alerts stay on after sign-out. You can turn them off anytime using the bell.',
+    yes: 'Enable notifications',
+    no: 'Not now',
+    request: () => Notification.requestPermission(),
+  });
 }

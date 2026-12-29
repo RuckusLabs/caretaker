@@ -46,7 +46,7 @@ export function auth(store, options) {
     );
   const userFor = (req) =>
     one(
-      `SELECT u.* FROM sessions s JOIN users u ON u.id=s.user
+      `SELECT u.*,s.announcement_through FROM sessions s JOIN users u ON u.id=s.user
     WHERE s.id=? AND s.expires>? AND u.archived=0`,
       key(req),
       Date.now(),
@@ -157,7 +157,13 @@ export function auth(store, options) {
     const value = token();
     const seconds = user.admin ? 4 * 3600 : 16 * 3600;
     run('DELETE FROM sessions WHERE expires<=? OR id=?', Date.now(), key(req));
-    run('INSERT INTO sessions VALUES(?,?,?)', sessionId(req, value), user.id, Date.now() + seconds * 1000);
+    run(
+      `INSERT INTO sessions(id,user,expires,announcement_through)
+      SELECT ?,?,?,coalesce(max(id),0) FROM announcements`,
+      sessionId(req, value),
+      user.id,
+      Date.now() + seconds * 1000,
+    );
     if (crossSite(req)) return { ok: true, token: value };
     res.setHeader('Set-Cookie', cookie(value, seconds));
     return { ok: true };

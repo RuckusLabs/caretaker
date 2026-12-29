@@ -1,6 +1,8 @@
 # Caretaker app icon
 
-The built-in image generation tool used [the share card](../public/share.jpg) as a visual reference. The app uses opaque PNG exports at [48](../public/cats-48.png), [180](../public/cats-180.png), [192](../public/cats-192.png) and [512](../public/cats-512.png) pixels for the favicon, Apple touch icon, notifications and installed app.
+The built-in image generation tool used [the share card](../public/share.jpg) as a visual reference. The app uses opaque PNG exports at [180](../public/cats-180.png), [192](../public/cats-192.png) and [512](../public/cats-512.png) pixels for the Apple touch icon, notifications and installed app. The [original small icon](../public/cats-48.png) is retained for reference.
+
+The browser favicon uses a separate [arched SVG](../public/mark.svg) drawn for small sizes with a transparent [48-pixel PNG fallback](../public/arch-48.png). Both depict the two cats and heart.
 
 ## Final prompt
 

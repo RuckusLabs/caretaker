@@ -164,6 +164,20 @@ select {
   font-weight: 450;
   font-size: 16px;
 }
+select {
+  -webkit-appearance: none;
+  appearance: none;
+  background: white url(./chevron-down.svg) no-repeat right 12px center / 19px;
+  padding-right: 42px;
+  cursor: pointer;
+  text-overflow: ellipsis;
+}
+@media (forced-colors: active) {
+  select {
+    appearance: auto;
+    background-image: none;
+  }
+}
 input:focus,
 select:focus,
 textarea:focus {
@@ -641,10 +655,21 @@ dialog {
   color: var(--red);
 }
 .grocery-add {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content;
+  align-items: stretch;
+  gap: 10px;
   margin: 20px 0;
 }
 .grocery-add .primary {
-  padding: 11px 16px;
+  padding: 0 18px;
+  white-space: nowrap;
+  gap: 6px;
+  border-radius: 11px;
+}
+.grocery-add .primary .icon {
+  width: 18px;
+  height: 18px;
 }
 .work .between:first-child {
   padding: 20px;
@@ -848,11 +873,82 @@ progress::-webkit-progress-value {
 }
 details {
   margin-top: 12px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: white;
 }
 summary {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  color: var(--green);
+  background: #f6f8f3;
+  border-radius: 13px;
+  list-style: none;
+  padding: 11px 13px;
+  min-height: 46px;
   font-size: 15px;
   cursor: pointer;
   font-weight: 620;
+}
+summary::-webkit-details-marker {
+  display: none;
+}
+summary::after {
+  content: '';
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  margin: -4px 5px 0 auto;
+  transform: rotate(45deg);
+}
+summary > .icon {
+  width: 18px;
+  height: 18px;
+}
+summary:hover,
+details[open] > summary {
+  background: var(--soft);
+}
+details[open] > summary {
+  border-radius: 13px 13px 0 0;
+  border-bottom: 1px solid var(--line);
+}
+details[open] > summary::after {
+  transform: rotate(225deg);
+  margin-top: 4px;
+}
+.detail-body {
+  padding: 5px 14px;
+}
+.detail-body > .task-section:first-child,
+.detail-body > .task-section:first-child h4 {
+  margin-top: 8px;
+}
+.detail-body > details {
+  margin-bottom: 9px;
+}
+.detail-body > .note {
+  padding: 12px;
+  background: var(--muted);
+  border-radius: 10px;
+  font-size: 14px;
+}
+.report-shift summary::after {
+  margin-left: 6px;
+}
+.report-shift summary b {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.report-shift summary small {
+  font-weight: 450;
+}
+.report-shift .detail-body > small {
+  margin: 7px 0;
 }
 .task-line {
   font-size: 14px;
@@ -1312,6 +1408,22 @@ input[type='checkbox'] {
 .alert {
   white-space: pre-wrap;
 }
+.admin-alert {
+  border-bottom: 1px solid var(--line);
+}
+.admin-alert .alert {
+  margin: 0;
+  border: none;
+  flex: 1;
+  min-width: 0;
+}
+.remove-alert {
+  color: var(--red);
+}
+.remove-alert.text {
+  margin: 10px auto 0;
+  min-height: 44px;
+}
 
 /* Weekly schedules and household routines */
 .calendar-controls {
@@ -1321,7 +1433,7 @@ input[type='checkbox'] {
   font-size: 14px;
   width: auto;
   max-width: 48%;
-  padding: 11px;
+  padding-block: 11px;
 }
 .view-switch {
   display: flex;
@@ -1509,7 +1621,8 @@ input:read-only[type='date'] {
   }
   .calendar-controls select {
     font-size: 13px;
-    padding: 10px 6px;
+    padding: 10px 34px 10px 10px;
+    background-position: right 9px center;
   }
   .week-row {
     padding: 12px 8px;
@@ -1743,9 +1856,19 @@ input:read-only[type='date'] {
 }
 .day-plan summary {
   font-size: 14px;
-  color: var(--leaf);
-  font-weight: 600;
-  padding: 4px 0;
+}
+.optional-tasks summary {
+  background: var(--muted);
+}
+.shift-details .detail-body {
+  padding-inline: 10px;
+}
+.shift-details .task-line {
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.shift-details .task-line > span {
+  flex: 1 0 min(55%, 125px);
 }
 .task-section {
   margin: 15px 0 8px;
@@ -1893,7 +2016,37 @@ input:read-only[type='date'] {
     padding: 12px 8px;
   }
 }
+@media (max-width: 420px) {
+  .calendar-controls,
+  .day-controls .calendar-controls {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .calendar-controls select,
+  .day-controls .calendar-controls select {
+    width: 100%;
+    max-width: none;
+    font-size: 16px;
+  }
+  .calendar-controls .view-switch button {
+    flex: 1;
+  }
+  .report-shift summary {
+    gap: 7px;
+    padding-inline: 10px;
+  }
+  .report-shift summary > .icon {
+    display: none;
+  }
+  .grocery-add .primary {
+    padding-inline: 12px;
+  }
+}
 @media (max-width: 380px) {
+  dialog .split:has(select) {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
   .view-switch button {
     padding: 9px 7px;
   }
@@ -2004,5 +2157,98 @@ input:read-only[type='date'] {
   }
   .care-strip .circle {
     display: grid;
+  }
+}
+
+/* Permissions and sign-in messages */
+.permission-choice .circle,
+.announcement .circle,
+.news-empty .circle {
+  width: 52px;
+  height: 52px;
+}
+.permission-choice .circle .icon,
+.announcement .icon,
+.news-empty .icon {
+  width: 26px;
+  height: 26px;
+}
+.permission-choice p {
+  margin: 14px 0;
+  font-size: 17px;
+  color: var(--ink);
+}
+.permission-choice small {
+  font-size: 14px;
+  line-height: 1.55;
+}
+.permission-choice .wide {
+  font-size: 16px;
+}
+.permission-choice .secondary {
+  margin-top: 10px;
+}
+.announcement small {
+  margin-top: 15px;
+}
+.announcement h3 {
+  margin-top: 10px;
+  font-size: 22px;
+}
+.announcement p,
+.news .note {
+  color: var(--ink);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.news-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
+  gap: 20px;
+  align-items: start;
+}
+.news-empty {
+  text-align: center;
+  padding: 50px 24px;
+}
+.news-empty .circle {
+  margin: 0 auto 16px;
+}
+.news-empty p {
+  margin-bottom: 0;
+}
+.news h2 {
+  font-size: 24px;
+  margin-top: 20px;
+}
+.news .note {
+  margin: 18px 0;
+}
+.news details .row {
+  padding: 10px 0;
+  font-size: 14px;
+}
+.news details .row + .row {
+  border-top: 1px solid var(--line);
+}
+.news details .row small {
+  text-align: right;
+  margin: 0;
+}
+.news > .row {
+  flex-wrap: wrap;
+}
+.news > .text {
+  margin-top: 14px;
+}
+@media (max-width: 720px) {
+  .news .tag {
+    font-size: 12px;
+  }
+  .permission-choice .wide {
+    padding-inline: 10px;
+  }
+  .page-title:has([data-action='newAnnouncement']) h1 {
+    font-size: 32px;
   }
 }

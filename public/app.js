@@ -21,7 +21,8 @@ import {
   footer,
   shiftTag,
   requiredTask,
-  getPosition,
+  locationChoice,
+  notificationChoice,
   recentCare,
   empty,
 } from './common.js';
@@ -134,12 +135,9 @@ Object.assign(ui.forms, {
   async feedback(b) {
     await ui.save('feedback', b, b.category === 'normal' ? 'Feedback saved' : 'Admin alert queued');
   },
-  async finish(b, share) {
-    const result = await punch(
-      'out',
-      { shift: ui.data.active.id, notes: b.notes.trim(), urgent: !!b.urgent },
-      share,
-    );
+  async finish(b) {
+    const result = await punch('out', { shift: ui.data.active.id, notes: b.notes.trim(), urgent: !!b.urgent });
+    if (!result) return;
     dialog.close();
     await api('logout', {});
     clearInterval(timer);
@@ -157,6 +155,7 @@ function nav() {
   const tabs = d.user.admin
     ? [
         ['calendar', 'Calendar'],
+        ['announcements', 'Announcements'],
         ['team', 'Caregivers'],
         ['lists', 'Checklists'],
         ['house', 'Household'],
@@ -198,7 +197,7 @@ function groceries() {
   const items = ui.data.groceries;
   return `<section class="card"><div class="row between"><h2>Grocery list</h2>${icon('shopping-basket')}</div>
     <form data-form="grocery" class="row grocery-add"><input placeholder="Add an item" name="title" aria-label="Grocery item" maxlength="80" required>
-      <button class="primary">${icon('plus')} Add</button></form>
+      <button type="submit" class="primary">${icon('plus')} Add</button></form>
     ${
       items
         .map(
@@ -240,19 +239,19 @@ function schedule() {
     }</section></div>`;
 }
 function clockControls(phase) {
-  const start = phase === 'in';
-  const button = start ? 'type="button" data-action="start"' : 'type="submit"';
+  const button = phase === 'in' ? 'type="button" data-action="start"' : 'type="submit"';
   return `<div class="clock-controls">
-    <small>Caretaker saves one location with this clock event. The admin gets an alert if it’s outside the home radius or no reading is received. No background tracking.</small>
-    <button class="primary wide" ${button} data-share="yes">${icon('map-pin')} Clock ${phase} &amp; share location</button>
-    <button class="text wide" ${button} data-share="no">Clock ${phase} without location</button>
+    <button class="primary wide" ${button}>${icon(phase === 'in' ? 'clock-3' : 'log-out')} ${phase === 'in' ? 'Clock in' : 'Continue'}</button>
     <small class="locating" role="status"></small>
   </div>`;
 }
-async function punch(phase, body, share) {
-  const shareLocation = share === 'yes';
+async function punch(phase, body) {
+  const selection = await locationChoice(phase);
+  if (!selection) return null;
+  const { position } = selection;
+  const shareLocation = !!position;
   const progress = $('.clock-controls .locating');
-  const position = shareLocation ? getPosition() : null;
+
   const result = await api('clock-' + phase, { ...body, shareLocation });
   if (!position) return { ...result, receipt: 'Location not shared' };
   progress.textContent = `Clocked ${phase}. Checking location…`;
@@ -364,6 +363,30 @@ function tick() {
   }
   document.querySelectorAll('[data-since]').forEach((el) => (el.textContent = ago(Number(el.dataset.since))));
 }
+let presented;
+function signInPrompts() {
+  if (dialog.open) return;
+  const message = ui.data.announcement;
+  if (!message || presented === message.id) return routinePrompt(ui.data.active);
+  presented = message.id;
+  modal(
+    'Announcement',
+    `<div class="announcement">
+    <span class="circle">${icon('megaphone')}</span>
+    <small>From your admin · ${when(message.created)}</small>
+    <h3>${esc(message.title)}</h3>
+    <p class="note">${esc(message.body)}</p>
+    <button class="primary wide" data-action="acknowledge" data-id="${message.id}">Got it</button></div>`,
+  );
+  // Closing without acknowledging leaves it for the next sign-in.
+  dialog.addEventListener(
+    'close',
+    () => {
+      if (!dialog.open && ui.data?.announcement?.id === message.id) routinePrompt(ui.data.active);
+    },
+    { once: true },
+  );
+}
 function draw() {
   clearInterval(timer);
   if (!ui.data.user) return login();
@@ -372,7 +395,7 @@ function draw() {
   main.innerHTML =
     ui.tab === 'house' ? household() : ui.data.user.admin ? admin() : ui.tab === 'schedule' ? schedule() : shift();
   if (ui.tab === 'report') loadReport();
-  if (ui.tab === 'shift') routinePrompt(ui.data.active);
+  if (ui.tab === 'shift') signInPrompts();
   tick();
   timer = setInterval(tick, 1000);
 }
@@ -412,6 +435,12 @@ ui.save = async (path, b, message) => {
 
 Object.assign(ui.actions, {
   close: () => dialog.close(),
+  async acknowledge({ id }) {
+    await api('acknowledge', { id: Number(id) });
+    ui.data.announcement = null;
+    dialog.close();
+    await refresh();
+  },
   back() {
     last = '';
     first = false;
@@ -430,8 +459,10 @@ Object.assign(ui.actions, {
     choice = value;
     draw();
   },
-  async start({ share }) {
-    const { receipt } = await punch('in', { kind: choice }, share);
+  async start() {
+    const result = await punch('in', { kind: choice });
+    if (!result) return;
+    const { receipt } = result;
     await refresh();
     toast('Clocked in · ' + receipt);
   },
@@ -513,7 +544,10 @@ Object.assign(ui.actions, {
                   : a.attempts
                     ? 'Email pending'
                     : 'Email at ' + time(a.created + 900000);
-            return `<button class="alert between" data-action="notice" data-id="${a.id}"><span>${!a.seen ? '● ' : ''}${title}<small>${when(a.created)} · ${status}</small></span>${icon('chevron-right')}</button>`;
+            return `<div class="row admin-alert">
+              <button class="alert between" data-action="notice" data-id="${a.id}"><span>${!a.seen ? '● ' : ''}${title}<small>${when(a.created)} · ${status}</small></span>${icon('chevron-right')}</button>
+              <button class="bare round remove-alert" data-action="deleteNotice" data-id="${a.id}" aria-label="Delete ${title} notification" title="Delete notification">${icon('trash')}</button>
+            </div>`;
           })
           .join('') || empty('You’re all caught up.')
       }`,
@@ -525,20 +559,60 @@ Object.assign(ui.actions, {
     }
   },
   async notice({ id }) {
-    const item = await api('seen', { id: Number(id) });
+    let item;
+    try {
+      item = await api('seen', { id: Number(id) });
+    } catch (error) {
+      if (error.status !== 404) throw error;
+      await refresh();
+      modal(
+        'Notification unavailable',
+        `<p>This notification is no longer in your inbox.</p>
+        <button class="secondary wide" data-action="notifications">All notifications</button>`,
+      );
+      return;
+    }
     const record = ui.data.messages.find((a) => a.id === item.id);
     if (record) record.seen = 1;
     if (ui.data.messages.every((a) => a.seen)) $('.unread')?.classList.remove('unread');
     modal(
       'Notification',
       `<p class="note">${esc(item.body)}</p><small>${when(item.created)} · Opened</small>
-       <button class="secondary wide" data-action="notifications">${icon('arrow-left')} All notifications</button>`,
+       <button class="secondary wide" data-action="notifications">${icon('arrow-left')} All notifications</button>
+       <button class="text remove-alert" data-action="deleteNotice" data-id="${item.id}" data-from="notice">${icon('trash')} Delete notification</button>`,
     );
+  },
+  deleteNotice({ id, from }) {
+    modal(
+      'Delete notification?',
+      `<p>This removes the notification from your inbox on all devices and cancels any email still waiting in the queue.</p>
+      <div class="row actions"><button class="secondary" data-action="${from === 'notice' ? 'notice' : 'notifications'}" data-id="${id}">Cancel</button>
+      <button class="danger" data-action="confirmDeleteNotice" data-id="${id}">${icon('trash')} Delete</button></div>`,
+    );
+  },
+  async confirmDeleteNotice({ id }) {
+    try {
+      await api('delete-notification', { id: Number(id) });
+    } catch (error) {
+      if (error.status !== 404) throw error;
+    }
+    // Dismiss any matching system notification still visible on this device.
+    const reg = await registration;
+    if (reg?.getNotifications) {
+      const alerts = await reg.getNotifications().catch(() => []);
+      for (const alert of alerts) if (alert.data?.notice === Number(id)) alert.close();
+    }
+    await refresh();
+    await ui.actions.notifications();
   },
   async push({ value }) {
     const on = value === 'on';
-    if (on && (await Notification.requestPermission()) !== 'granted')
-      throw new Error('Allow notifications in your browser or device settings, then try again.');
+    if (on) {
+      const permission = await notificationChoice(ui.data.user.admin);
+      if (permission === null) return;
+      if (permission !== 'granted')
+        throw new Error('To enable notifications later, allow them in your browser or device settings.');
+    }
     const reg = await navigator.serviceWorker.ready;
     const current = await reg.pushManager.getSubscription();
     if (on) {
@@ -584,7 +658,7 @@ document.addEventListener('submit', (e) => {
   e.preventDefault();
   const form = e.target;
   const data = Object.fromEntries(new FormData(form));
-  handle(e.submitter, () => ui.forms[form.dataset.form](data, e.submitter?.dataset.share));
+  handle(e.submitter, () => ui.forms[form.dataset.form](data));
 });
 function poll() {
   if (
