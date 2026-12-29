@@ -1911,3 +1911,97 @@ input:read-only[type='date'] {
     font-size: 12px;
   }
 }
+
+/* Shared care history */
+.recent-care > div {
+  min-width: 0;
+}
+.recent-care p {
+  color: var(--ink);
+  font-weight: 620;
+}
+.recent-care strong {
+  display: block;
+  line-height: 1.25;
+  margin: 5px 0;
+}
+.recent-care small {
+  font-size: 13px;
+  line-height: 1.5;
+}
+.recent-care time {
+  font-weight: 650;
+  color: var(--leaf);
+  white-space: nowrap;
+}
+.no-entry {
+  font-size: 14px;
+  color: var(--quiet);
+}
+.task small.last-by {
+  white-space: normal;
+  margin: 4px 0 0;
+  font-size: 13px;
+}
+.care-strip {
+  margin: 18px 0 0;
+  gap: 20px;
+}
+.care-strip > div {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 12px 18px;
+  border: 1px solid var(--line);
+  background: white;
+}
+.care-strip .circle {
+  background: var(--soft);
+}
+.care-strip > div + div {
+  background: white;
+}
+.care-strip p,
+.care-strip strong {
+  display: inline;
+  margin: 0 10px 0 0;
+  font-size: 15px;
+}
+.care-strip p {
+  color: var(--quiet);
+  font-weight: 500;
+}
+@media (max-width: 720px) {
+  .care-strip {
+    gap: 10px;
+  }
+  .care-strip > div {
+    display: block;
+    padding: 12px;
+  }
+  .care-strip .circle {
+    display: none;
+  }
+  .care-strip p,
+  .care-strip strong {
+    display: block;
+    margin: 0 0 2px;
+    font-size: 14px;
+  }
+}
+@media (max-width: 375px) {
+  .recent-care {
+    grid-template-columns: 1fr;
+  }
+  .recent-care > div {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .recent-care p {
+    margin-top: 0;
+  }
+  .care-strip .circle {
+    display: grid;
+  }
+}

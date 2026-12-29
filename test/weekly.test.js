@@ -199,3 +199,52 @@ test('A delayed check sends only the follow-up and ignores clock-ins after the c
   assert.match(state(2).messages[0].body, /still clocked in/);
   assert.equal(state(3).messages.length, 0);
 });
+
+test('Last bath and litter show who did each task, including custom checklists, across shifts and after undo', (t) => {
+  const { act, state, store } = fixture(t);
+  for (const kind of ['morning', 'evening']) {
+    act(1, 'template', {
+      kind,
+      items: ['Clean cat litter box', 'Give a bath', 'Clean bathroom', 'Buy cat litter'],
+    });
+    const tasks = state().checklists[kind];
+    assert.equal(tasks.filter((t) => t.activity === 'bath').length, 1);
+    assert.equal(tasks.filter((t) => t.activity === 'litter').length, 1);
+    assert.ok(!tasks[2].activity && !tasks[3].activity);
+  }
+  const doTask = (id, activity, done = true) => {
+    const shift = state(id).active;
+    const task = shift.tasks.find((t) => t.activity === activity);
+    act(id, 'task', { shift: shift.id, id: task.id, done });
+  };
+  act(2, 'clock-in', { kind: 'morning' });
+  const morningShift = state(2).active;
+  assert.equal(morningShift.tasks.filter((t) => t.activity === 'litter').length, 1);
+  assert.equal(morningShift.tasks[0].required, 1);
+  assert.equal(morningShift.tasks[0].scheduled, 0);
+  doTask(2, 'bath');
+  doTask(2, 'litter');
+  const first = state(3).latest;
+  assert.equal(first.litter.name, 'Worker 2');
+  assert.equal(first.bath.done, Date.now());
+  act(2, 'clock-out', { shift: morningShift.id });
+  store.run("UPDATE users SET name='Updated name' WHERE id=2");
+  t.mock.timers.setTime(instant(start, '16:00'));
+  act(3, 'clock-in', { kind: 'evening' });
+  const evening = state(3).active;
+  assert.equal(evening.tasks[0].covered, undefined);
+  assert.equal(evening.tasks[1].covered.name, 'Worker 2');
+  doTask(3, 'litter');
+  for (const id of [1, 2, 3, 4]) {
+    const { latest } = state(id);
+    assert.equal(latest.litter.name, 'Worker 3');
+    assert.equal(latest.litter.done, Date.now());
+    assert.equal(latest.bath.name, 'Worker 2');
+    assert.deepEqual(Object.keys(latest.litter).sort(), ['done', 'name']);
+  }
+  doTask(3, 'litter', false);
+  assert.deepEqual(state().latest, first);
+  doTask(3, 'litter');
+  act(3, 'clock-out', { shift: evening.id });
+  assert.equal(state(4).latest.litter.name, 'Worker 3');
+});

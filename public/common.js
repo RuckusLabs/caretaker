@@ -86,12 +86,12 @@ export const footer = (
 export const shiftTag = (kind) => `<span class="tag ${kind}">${kindIcon(kind)}${cap(kind)}</span>`;
 export const empty = (text) => `<p class="empty">${esc(text)}</p>`;
 export const addDay = (day, n) => new Date(Date.parse(day) + n * 86400000).toISOString().slice(0, 10);
-export const requiredTask = (t) => !t.activity || t.scheduled;
+export const requiredTask = (t) => t.required || !t.activity || t.scheduled;
 export function taskList(tasks) {
   return tasks
     .map((t) => {
       const completed = t.done || t.covered?.done;
-      const label = completed ? time(completed) : t.scheduled ? 'Scheduled' : t.activity ? 'As needed' : '—';
+      const label = completed ? time(completed) : t.scheduled ? 'Scheduled' : !requiredTask(t) ? 'As needed' : '—';
       return `<div class="task-line ${completed ? 'finished' : ''}">${icon(completed ? 'circle-check' : 'clock-3')}
       <span>${esc(t.title)}${t.covered ? `<small>Logged by ${esc(t.covered.name)}</small>` : ''}</span><small>${label}</small></div>`;
     })
@@ -132,4 +132,34 @@ export function getPosition() {
       finish({ error: 'unavailable' });
     }
   });
+}
+
+export function recentCare(compact = false) {
+  return `<div class="pair recent-care ${compact ? 'care-strip' : ''}">${Object.entries({
+    bath: 'Last bath',
+    litter: 'Cat litter cleaned',
+  })
+    .map(([key, title]) => {
+      const log = ui.data.latest[key];
+      const date = log
+        ? format(log.done, {
+            month: 'short',
+            day: 'numeric',
+            ...(format(log.done, { year: 'numeric' }) !== format(ui.data.now, { year: 'numeric' })
+              ? { year: 'numeric' }
+              : {}),
+          })
+        : '';
+      return `<div>
+      <span class="circle">${icon(key === 'bath' ? 'bath' : 'cat')}</span>
+      <div><p>${title}</p>
+      ${
+        log
+          ? `<strong>${esc(log.name)}</strong>
+        <small>${when(log.done)} · ${date} at ${time(log.done)}</small>`
+          : '<span class="no-entry">Not yet logged</span>'
+      }
+      </div></div>`;
+    })
+    .join('')}</div>`;
 }

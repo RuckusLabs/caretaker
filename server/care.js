@@ -1,5 +1,5 @@
 import { check, field } from './auth.js';
-import { instant, optional, phoenix, supplies, templates, windows } from './store.js';
+import { checklist, instant, optional, phoenix, supplies, templates, windows } from './store.js';
 
 import { locations } from './location.js';
 import { date, days, kind, offset, weekday, savePlan, ensureSchedule } from './schedule.js';
@@ -17,7 +17,7 @@ export function care(store, alerts) {
       if (!t.scheduled || t.done) return t;
       const covered = one(
         `SELECT t.done,s.name FROM tasks t JOIN shifts s ON s.id=t.shift
-        WHERE t.activity=? AND t.done>=? AND t.done<? AND t.shift<>? ORDER BY t.done DESC LIMIT 1`,
+        WHERE t.activity=? AND t.done>=? AND t.done<? AND t.shift<>? ORDER BY t.done DESC,t.id DESC LIMIT 1`,
         t.activity,
         start,
         end,
@@ -58,7 +58,7 @@ export function care(store, alerts) {
           key,
           one(
             `SELECT done, name FROM tasks
-        JOIN shifts ON shift=shifts.id WHERE activity=? AND done IS NOT NULL ORDER BY done DESC LIMIT 1`,
+        JOIN shifts ON shift=shifts.id WHERE activity=? AND done IS NOT NULL ORDER BY done DESC,tasks.id DESC LIMIT 1`,
             key,
           ) ?? null,
         ]),
@@ -85,6 +85,9 @@ export function care(store, alerts) {
     } else {
       status.hasHome = !!location.home();
       status.templates = templates(store);
+      status.checklists = Object.fromEntries(
+        Object.entries(status.templates).map(([kind, items]) => [kind, checklist(items)]),
+      );
       status.people = all(`SELECT id,name,phone,rate,password IS NOT NULL AS enrolled,expires
         FROM users WHERE admin=0 AND archived=0 ORDER BY name`);
       status.schedule = all(
@@ -133,16 +136,17 @@ export function care(store, alerts) {
       now,
     ).lastInsertRowid;
     location.begin(id, 'in', b.shareLocation);
-    for (const title of templates(store)[b.kind]) run('INSERT INTO tasks(shift,title) VALUES(?,?)', id, title);
     const settings = routines();
-    for (const [key, title] of Object.entries(optional))
+    for (const task of checklist(templates(store)[b.kind])) {
       run(
-        'INSERT INTO tasks(shift,title,activity,scheduled) VALUES(?,?,?,?)',
+        'INSERT INTO tasks(shift,title,activity,scheduled,required) VALUES(?,?,?,?,?)',
         id,
-        title,
-        key,
-        Number(settings[key]?.includes(weekday(day)) || false),
+        task.title,
+        task.activity,
+        Number(settings[task.activity]?.includes(weekday(day)) || false),
+        task.required,
       );
+    }
     return { id };
   }
   function update(path, user, b) {

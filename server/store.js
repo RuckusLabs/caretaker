@@ -7,7 +7,27 @@ export const windows = {
   evening: { start: '16:00', end: '20:00' },
 };
 export const supplies = ['Gloves', 'Diapers', 'Wet wipes', 'Groceries'];
-export const optional = { bath: 'Give a bath', sheets: 'Change bed sheets', litter: 'Take out cat litter' };
+export const optional = { bath: 'Give a bath', sheets: 'Change bed sheets', litter: 'Clean cat litter box' };
+// Only match whole task names. Wiping the bathroom or buying litter is not a completion.
+function activityFor(title) {
+  const label = title
+    .trim()
+    .toLowerCase()
+    .replace(/[.!]+$/, '')
+    .replace(/\s+/g, ' ');
+  if (/^(give (a |the )?bath|bath|bathe)$/.test(label)) return 'bath';
+  if (/^(clean|scoop|change|take out|empty) (the )?(cat )?litter( box)?$/.test(label)) return 'litter';
+  if (/^change (the )?(bed )?sheets$/.test(label)) return 'sheets';
+  return null;
+}
+
+export function checklist(items) {
+  const tasks = items.map((title) => ({ title, activity: activityFor(title), required: 1 }));
+  for (const [activity, title] of Object.entries(optional)) {
+    if (!tasks.some((t) => t.activity === activity)) tasks.push({ title, activity, required: 0 });
+  }
+  return tasks;
+}
 const chores = ['Refill cat food and water', 'Wipe down surfaces', 'Check supplies and groceries'];
 const defaults = {
   morning: [
@@ -110,6 +130,7 @@ export function openStore(file) {
   }
   column('schedule', 'series', 'INTEGER REFERENCES weekly_series');
   column('tasks', 'scheduled', 'INTEGER NOT NULL DEFAULT 0');
+  column('tasks', 'required', 'INTEGER NOT NULL DEFAULT 0');
   column('shifts', 'routine_seen', 'INTEGER NOT NULL DEFAULT 0');
   db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS occurrence ON schedule(series,day) WHERE series IS NOT NULL;
     CREATE INDEX IF NOT EXISTS schedule_day ON schedule(day);
@@ -131,6 +152,17 @@ export function openStore(file) {
       }
     },
   };
+  // Link older custom checklist entries to the same history without changing any timestamps.
+  if (!store.one("SELECT 1 FROM settings WHERE key='linked_tasks'")) {
+    store.transaction(() => {
+      for (const { title } of store.all('SELECT DISTINCT title FROM tasks WHERE activity IS NULL')) {
+        const activity = activityFor(title);
+        if (activity)
+          store.run('UPDATE tasks SET activity=?,required=1 WHERE activity IS NULL AND title=?', activity, title);
+      }
+      store.run("INSERT INTO settings VALUES('linked_tasks','1')");
+    });
+  }
   for (const [kind, items] of Object.entries(defaults)) {
     store.run('INSERT OR IGNORE INTO templates VALUES (?,?)', kind, JSON.stringify(items));
   }

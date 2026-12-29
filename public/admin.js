@@ -22,6 +22,7 @@ import {
   taskList,
   requiredTask,
   getPosition,
+  recentCare,
   timeFields,
   addDay,
 } from './common.js';
@@ -133,14 +134,10 @@ function daily(e, full = false) {
   const s = e.record;
   const items = s
     ? s.tasks
-    : [
-        ...ui.data.templates[e.kind].map((title) => ({ title })),
-        ...Object.entries(ui.data.optional).map(([activity, title]) => ({
-          title,
-          activity,
-          scheduled: ui.data.routines[activity]?.includes(dow(e.day)),
-        })),
-      ];
+    : ui.data.checklists[e.kind].map((task) => ({
+        ...task,
+        scheduled: ui.data.routines[task.activity]?.includes(dow(e.day)),
+      }));
   const checklist = items.filter(requiredTask);
   const done = checklist.filter((t) => t.done || t.covered);
   const todo = checklist
@@ -253,6 +250,7 @@ function calendar() {
     return (
       headline +
       `<section class="card day-controls">${controls}<small>Arizona time · ${selected.length} shift${selected.length === 1 ? '' : 's'}</small></section>
+    ${ui.day === d.day ? recentCare(true) : ''}
     <div class="day-cards">${selected.map((e) => daily(e, true)).join('') || emptyDay}</div>${open}`
     );
   return (

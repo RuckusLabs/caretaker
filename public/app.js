@@ -22,6 +22,7 @@ import {
   shiftTag,
   requiredTask,
   getPosition,
+  recentCare,
   empty,
 } from './common.js';
 import { admin, loadReport, refreshShiftLabels } from './admin.js';
@@ -178,13 +179,7 @@ function nav() {
 function overview() {
   const d = ui.data;
   return `<section class="card overview"><div class="between row"><h2>Household</h2>${ui.tab !== 'house' ? `<button class="text" data-action="tab" data-value="house">View all ${icon('arrow-up-right')}</button>` : ''}</div>
-    <div class="pair">${Object.entries({ bath: 'Last bath', litter: 'Cat litter out' })
-      .map(([key, title]) => {
-        const log = d.latest[key];
-        return `<div><span class="circle">${icon(key === 'bath' ? 'bath' : 'cat')}</span><p>${title}</p>
-        <strong>${log ? when(log.done) : 'No record'}</strong>${log ? `<small>${esc(log.name)} · ${time(log.done)}</small>` : ''}</div>`;
-      })
-      .join('')}</div>
+    ${recentCare()}
     <div class="last-sheets row">${icon('bed-double')}<span>Sheets changed</span>
     <b>${d.latest.sheets ? when(d.latest.sheets.done) : 'No record'}</b></div>
     <h3>Supply levels</h3>
@@ -330,18 +325,24 @@ function routinePrompt(s) {
 function active(s) {
   const tasks = s.tasks.filter(requiredTask).sort((a, b) => (b.scheduled || 0) - (a.scheduled || 0));
   const done = tasks.filter((t) => t.done || t.covered).length;
+  const previous = (t) => {
+    const log = ui.data.latest[t.activity];
+    return !t.done && log && ['bath', 'litter'].includes(t.activity)
+      ? `<small class="last-by">Last done by ${esc(log.name)} · ${when(log.done)}</small>`
+      : '';
+  };
   const task = (t) =>
     t.covered
       ? `<div class="task done"><span class="box">${icon('check')}</span><span>${esc(t.title)}<small>Logged by ${esc(t.covered.name)}</small></span><small>${time(t.covered.done)}</small></div>`
       : `<button class="task ${t.done ? 'done' : ''}" role="checkbox" aria-checked="${!!t.done}" data-action="check" data-id="${t.id}">
-    <span class="box">${t.done ? icon('check') : ''}</span><span>${esc(t.title)}</span>
+    <span class="box">${t.done ? icon('check') : ''}</span><span>${esc(t.title)}${previous(t)}</span>
     <small>${t.done ? time(t.done) : t.scheduled ? 'Due today' : ''}</small></button>`;
   return `<section class="card work"><div class="row between"><div><div class="row">${kindIcon(s.kind)}<h2>${cap(s.kind)} shift</h2></div>
     <small>Clocked in at ${time(s.entered)}</small></div><strong id="elapsed"></strong></div>
     <div class="row between"><h3>Checklist</h3><span>${done} of ${tasks.length}</span></div>
     <progress value="${done}" max="${tasks.length}"></progress>
     ${tasks.map(task).join('')}
-    <h3>As needed</h3><p>Checking these updates the household for everyone.</p>
+    ${s.tasks.some((t) => !requiredTask(t)) ? '<h3>As needed</h3><p>Check these off to share your name and the time with the household.</p>' : ''}
     ${s.tasks
       .filter((t) => !requiredTask(t))
       .map(task)
