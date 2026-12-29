@@ -16,6 +16,10 @@ for (const name of [
   'mark.svg',
   'icon-192.png',
   'icon-512.png',
+  'cats-48.png',
+  'cats-180.png',
+  'cats-192.png',
+  'cats-512.png',
 ])
   asset(name, 'public/' + name);
 for (const font of ['fraunces', 'dm-sans'])

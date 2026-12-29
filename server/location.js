@@ -59,7 +59,13 @@ export function locations(store) {
   // The shift time is committed first. Waiting for GPS must not change hours or block clock-out.
   function begin(shift, phase, sharing, admin = false) {
     const status = admin ? 'admin' : sharing === true ? 'pending' : sharing === false ? 'skipped' : 'unknown';
-    run('INSERT INTO location_checks(shift,phase,status) VALUES(?,?,?)', shift, phase, status);
+    run(
+      'INSERT INTO location_checks(shift,phase,status,needs_review) VALUES(?,?,?,?)',
+      shift,
+      phase,
+      status,
+      Number(!admin),
+    );
   }
   function submit(id, b) {
     const now = Date.now();
@@ -120,4 +126,54 @@ export function locations(store) {
     return reading;
   }
   return { home, saveHome, begin, submit, summary, details };
+}
+
+const reasons = {
+  skipped: 'The caregiver chose not to share a location.',
+  denied: 'Location permission was denied.',
+  timeout: 'The location check timed out.',
+  unavailable: 'The device did not provide a usable reading.',
+  unknown: 'No location was shared.',
+};
+const localTime = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'America/Phoenix',
+  month: 'short',
+  day: 'numeric',
+  year: 'numeric',
+  hour: 'numeric',
+  minute: '2-digit',
+});
+
+// Clock events set the flag in the same transaction as the time entry. The worker
+// recovers interrupted requests, and the unique outbox event makes retries safe.
+export function reviewLocations(store, alertAdmin, now = Date.now()) {
+  const events = store.all(`SELECT c.shift,c.phase,c.status,c.radius,c.distance,s.name,
+    CASE c.phase WHEN 'in' THEN s.entered ELSE s.exited END AS at
+    FROM location_checks c JOIN shifts s ON s.id=c.shift WHERE c.needs_review=1`);
+  for (const event of events) {
+    const { shift, phase, at } = event;
+    let status = event.status;
+    if (status === 'pending') {
+      if (now - at <= deadline) continue;
+      status = 'timeout';
+    }
+    const outside = status === 'outside';
+    if (outside || reasons[status]) {
+      const summary = outside
+        ? `The device was about ${Number((event.distance / 5280).toFixed(2))} miles from home, outside the ${Number((event.radius / 5280).toFixed(2))}-mile radius.`
+        : reasons[status];
+      alertAdmin(
+        outside ? 'location_outside' : 'location_missing',
+        `${event.name} clocked ${phase} on ${localTime.format(at)} (Arizona time). ${summary}`,
+        `location-${shift}-${phase}`,
+        now,
+      );
+    }
+    store.run(
+      'UPDATE location_checks SET status=?,needs_review=0 WHERE shift=? AND phase=?',
+      status,
+      shift,
+      phase,
+    );
+  }
 }

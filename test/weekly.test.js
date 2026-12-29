@@ -185,7 +185,11 @@ test('Only the open shift gets a second clock-out reminder at its own end plus 1
   for (const id of [1, 2, 3]) {
     assert.equal(state(id).messages.filter((m) => m.body.includes('still clocked in')).length, id === 2 ? 1 : 0);
   }
-  assert.equal(store.one('SELECT count(*) n FROM outbox').n, 0);
+  // The three unlocated clock events alert the admin. The overdue reminder only goes to the caregiver.
+  assert.deepEqual(
+    store.all('SELECT kind FROM outbox').map((m) => m.kind),
+    Array(3).fill('location_missing'),
+  );
 });
 
 test('A delayed check sends only the follow-up and ignores clock-ins after the cutoff', (t) => {

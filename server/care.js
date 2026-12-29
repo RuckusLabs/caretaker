@@ -153,7 +153,11 @@ export function care(store, alerts) {
     if (path === 'home' && user.admin) return location.home() || {};
     if (path === 'set-home' && user.admin) return location.saveHome(b);
     if (path === 'location-details' && user.admin) return location.details(b);
-    if (path === 'location' && !user.admin) return location.submit(user.id, b);
+    if (path === 'location' && !user.admin) {
+      const result = location.submit(user.id, b);
+      alerts.checkLocations();
+      return result;
+    }
     if (path === 'routines' && user.admin) {
       const settings = { bath: days(b.bath, true), sheets: days(b.sheets, true) };
       run("UPDATE settings SET value=? WHERE key='routines'", JSON.stringify(settings));
@@ -240,7 +244,9 @@ export function care(store, alerts) {
     } else if (path === 'clock-in' && !user.admin) {
       ensureSchedule(store, phoenix(Date.now()).day);
       alerts.missed();
-      return transaction(() => clockIn(user, b));
+      const result = transaction(() => clockIn(user, b));
+      alerts.checkLocations();
+      return result;
     } else if (['task', 'clock-out'].includes(path) && (!user.admin || path === 'clock-out')) {
       const shift = one('SELECT * FROM shifts WHERE id=? AND exited IS NULL', b.shift ?? 0);
       check(shift && (user.admin || shift.user === user.id), 'This shift is not active for you.', 409);
@@ -266,6 +272,7 @@ export function care(store, alerts) {
           run('UPDATE shifts SET notes=?,exited=? WHERE id=?', notes, exited, shift.id);
           location.begin(shift.id, 'out', b.shareLocation, user.admin);
         });
+        alerts.checkLocations();
         if (b.urgent && !user.admin)
           alerts.alertAdmin('urgent', 'Urgent shift note from ' + user.name + ' — ' + notes, 'shift-' + shift.id);
         return { entered: shift.entered, exited, kind: shift.kind };

@@ -26,9 +26,13 @@ Exact coordinates stay with the shift in the private database and its backups. O
 
 Open the bell on a personal device to enable Web Push. On iPhone or iPad, first add the site to the Home Screen and open it from there. Notifications stay enabled after sign-out until disabled. A caregiver gets assignment changes, a reminder 15 minutes before a planned shift and a clock-out reminder at its end. If still clocked in 15 minutes after the end, the caregiver gets one follow-up. Unscheduled shifts use the default end time. These reminders never clock anyone out automatically.
 
-The admin receives an in-app alert and optional Web Push for urgent feedback, urgent shift notes, explicit supply requests, stock changing to Low or Out, and a scheduled shift without a check-in after 30 minutes. Open the individual alert to mark it read. Viewing the notification list leaves other alerts unread. After 15 minutes unread, the service queues a generic email to the admin. A missed shift therefore becomes eligible for email 45 minutes after its planned start. The worker checks every 30 seconds and rechecks unread status before releasing email to the delivery job. The message details stay inside the app.
+The admin receives an in-app alert and optional Web Push for urgent feedback, urgent shift notes, explicit supply requests, stock changing to Low or Out, and a scheduled shift without a check-in after 30 minutes. Each caregiver clock-in and clock-out also triggers an admin alert if the device is outside the configured radius or no usable location is received. The app distinguishes skipped sharing, denied permission, failed readings and timeouts. A reading that overlaps the boundary stays uncertain. If the device disconnects before sending a reading, the server waits one minute, then alerts on its next check. Admin-assisted clock-outs are exempt. These checks apply to new clock events only.
+
+Open the individual alert to mark it read. Viewing the notification list leaves other alerts unread. After 15 minutes unread, the service queues a generic email to the admin. A missed shift therefore becomes eligible for email 45 minutes after its planned start. The worker checks every 30 seconds and rechecks unread status before releasing email to the delivery job. The message details stay inside the app.
 
 Delivery depends on the host, network, browser permissions, GitHub Actions and Resend. It can be delayed. Use direct contact for emergencies.
+
+The [app icon](docs/app-icon.md) is used for the home screen, browser tab, app header and Web Push.
 
 ## Local development
 

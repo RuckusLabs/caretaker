@@ -56,6 +56,8 @@ jobs:
             return response.json();
           }
           const notices={
+            location_outside:["Shift location alert","A clock-in or clock-out was outside the configured home radius."],
+            location_missing:["Shift location missing","A clock-in or clock-out was recorded without a location."],
             missed:["Missed check-in","A scheduled shift reached 30 minutes past its start without a check-in."],
             urgent:["Urgent feedback","A caregiver has flagged a message as urgent."],
             supply:["Supply request","A caregiver requested supplies or reported a low or empty item."]

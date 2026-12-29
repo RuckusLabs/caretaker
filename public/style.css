@@ -198,6 +198,7 @@ textarea {
   gap: 10px;
 }
 .brand img {
+  border-radius: 24%;
   width: 38px;
   height: 38px;
 }

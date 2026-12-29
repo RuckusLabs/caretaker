@@ -209,7 +209,10 @@ test('Missed shift push at 30 min, email at 45, read receipts cancel individual 
   mail.exchange('Bearer testing', { ack: 1 });
   assert.equal(read().length, 0);
   await a('plan', { day: today, user: user.id, kind: 'evening', start: '23:58', end: '23:59' });
-  await c('clock-in', { kind: 'evening' });
+  const here = { latitude: 40, longitude: -70, accuracy: 15 };
+  await a('set-home', { ...here, radius: 26400 });
+  const { id: shift } = await c('clock-in', { kind: 'evening', shareLocation: true });
+  await c('location', { shift, phase: 'in', timestamp: Date.now(), ...here });
   notifications.tick(instant(today, '23:58') + 1800000);
   assert.equal(dispatches, 1);
   await c('feedback', { category: 'normal', message: 'Ordinary note' });
@@ -219,7 +222,8 @@ test('Missed shift push at 30 min, email at 45, read receipts cancel individual 
   await c('stock', { item: 'Diapers', level: 'Low', note: 'two left' });
   await c('stock', { item: 'Diapers', level: 'Low', note: 'two left' });
   const { active } = await c('state');
-  await c('clock-out', { shift: active.id, urgent: true, notes: 'Private note' });
+  await c('clock-out', { shift: active.id, urgent: true, notes: 'Private note', shareLocation: true });
+  await c('location', { shift, phase: 'out', timestamp: Date.now(), ...here });
   assert.equal(dispatches, 1);
   const messages = (await a('state')).messages;
   const urgent = messages.find((m) => m.body.includes('Private detail'));

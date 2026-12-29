@@ -128,6 +128,9 @@ export function openStore(file) {
     )
       db.exec('ALTER TABLE ' + table + ' ADD COLUMN ' + name + ' ' + definition);
   }
+  // Only new clock events should generate location notifications.
+  column('location_checks', 'needs_review', 'INTEGER NOT NULL DEFAULT 0');
+  db.exec('CREATE INDEX IF NOT EXISTS location_review ON location_checks(needs_review) WHERE needs_review=1');
   column('schedule', 'series', 'INTEGER REFERENCES weekly_series');
   column('tasks', 'scheduled', 'INTEGER NOT NULL DEFAULT 0');
   column('tasks', 'required', 'INTEGER NOT NULL DEFAULT 0');

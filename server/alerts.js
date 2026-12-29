@@ -1,3 +1,4 @@
+import { reviewLocations } from './location.js';
 import { mailQueue } from './mail.js';
 import webpush from 'web-push';
 import { check, field } from './auth.js';
@@ -31,16 +32,19 @@ export function alerts(
     run('INSERT INTO messages(user,body,created) VALUES(?,?,?)', id, body, Date.now());
     for (const sub of all('SELECT * FROM subscriptions WHERE user=?', id)) void deliver(sub, body);
   }
+  const titles = {
+    urgent: 'Urgent feedback',
+    supply: 'Supply request',
+    missed: 'Missed check-in',
+    location_outside: 'Shift outside the home radius',
+    location_missing: 'Shift location missing',
+  };
+  const checkLocations = (now) => reviewLocations(store, alertAdmin, now);
   function alertAdmin(kind, detail, event, now) {
     const alert = mail.enqueue(kind, detail, event, now);
     if (alert)
       for (const sub of all('SELECT * FROM subscriptions WHERE user=?', alert.user))
-        void deliver(
-          sub,
-          { urgent: 'Urgent feedback', supply: 'Supply request', missed: 'Missed check-in' }[kind] +
-            '. Open Caretaker to review.',
-          alert.message,
-        );
+        void deliver(sub, titles[kind] + '. Open Caretaker to review.', alert.message);
   }
   function subscribe(id, b) {
     const endpoint = field(b.endpoint, 2000);
@@ -99,6 +103,7 @@ export function alerts(
   function tick(now = Date.now()) {
     ensureSchedule(store, phoenix(now).day);
     missed(now);
+    checkLocations(now);
     mail.flush(now);
     for (const plan of all(
       `SELECT * FROM schedule s WHERE reminded=0 AND s.day<=?
@@ -132,5 +137,5 @@ export function alerts(
       );
     }
   }
-  return { notify, subscribe, tick, missed, mail, alertAdmin, publicKey: keys.publicKey };
+  return { notify, subscribe, tick, missed, mail, alertAdmin, checkLocations, publicKey: keys.publicKey };
 }

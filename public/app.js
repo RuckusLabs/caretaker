@@ -243,7 +243,7 @@ function clockControls(phase) {
   const start = phase === 'in';
   const button = start ? 'type="button" data-action="start"' : 'type="submit"';
   return `<div class="clock-controls">
-    <small>Share your location once with the admin to check how far you are from the home. Caretaker saves it with your shift. No background tracking.</small>
+    <small>Caretaker saves one location with this clock event. The admin gets an alert if it’s outside the home radius or no reading is received. No background tracking.</small>
     <button class="primary wide" ${button} data-share="yes">${icon('map-pin')} Clock ${phase} &amp; share location</button>
     <button class="text wide" ${button} data-share="no">Clock ${phase} without location</button>
     <small class="locating" role="status"></small>
@@ -485,7 +485,7 @@ Object.assign(ui.actions, {
     const alerts = ui.data.messages;
     modal(
       'Notifications',
-      `<p>${ui.data.user.admin ? 'Open each alert to review it. Missed check-ins, urgent feedback and supply requests trigger an email if unopened after 15 minutes.' : 'Get schedule changes and reminders 15 minutes before your shift, at the end, and 15 minutes later if you’re still clocked in.'} Enable only on a personal device. Alerts stay on after sign-out.</p>
+      `<p>${ui.data.user.admin ? 'Open each alert to review it. Missed check-ins, location alerts, urgent feedback and supply requests trigger an email if unopened after 15 minutes.' : 'Get schedule changes and reminders 15 minutes before your shift, at the end, and 15 minutes later if you’re still clocked in.'} Enable only on a personal device. Alerts stay on after sign-out.</p>
       ${
         supported
           ? `<button class="wide secondary" data-action="push" data-value="${enabled ? 'off' : 'on'}">${icon(enabled ? 'bell-off' : 'bell-ring')}${enabled ? 'Turn off on this device' : 'Enable notifications'}</button>`
@@ -497,8 +497,13 @@ Object.assign(ui.actions, {
             if (!ui.data.user.admin)
               return `<div class="alert">${esc(a.body)}<small>${when(a.created)}</small></div>`;
             const title =
-              { urgent: 'Urgent feedback', missed: 'Missed check-in', supply: 'Supply request' }[a.kind] ||
-              'Feedback';
+              {
+                urgent: 'Urgent feedback',
+                missed: 'Missed check-in',
+                supply: 'Supply request',
+                location_outside: 'Outside home radius',
+                location_missing: 'Location missing',
+              }[a.kind] || 'Feedback';
             const status = a.sent
               ? 'Email sent'
               : a.seen
