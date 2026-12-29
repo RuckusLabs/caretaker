@@ -1212,6 +1212,19 @@ body:has(dialog[open]) {
   .admin-link {
     min-height: 44px;
   }
+  /* Blend the path below the cats into the page, including the bottom safe area. */
+  .picture {
+    --fade-height: clamp(44px, 8.5svh, 92px);
+    --picture-mask: linear-gradient(
+      var(--top-fade, black),
+      black calc(100% - var(--fade-height)),
+      #000e calc(100% - var(--fade-height) * 0.76),
+      #0002 calc(100% - var(--fade-height) * 0.24),
+      transparent calc(100% - 2px)
+    );
+    -webkit-mask-image: var(--picture-mask);
+    mask-image: var(--picture-mask);
+  }
   .signed header {
     flex-wrap: nowrap;
     min-height: 66px;
@@ -1272,14 +1285,11 @@ body:has(dialog[open]) {
     aspect-ratio: auto;
     border-radius: 0;
     box-shadow: none;
-    background-position: 50% 97%;
+    background-position: center bottom;
     pointer-events: none;
-    mask-image: linear-gradient(
-      transparent,
-      #0001 calc(var(--overlap) * 0.6),
-      #0002 var(--overlap),
-      black calc(var(--overlap) + min(24vw, 105px))
-    );
+    --top-fade:
+      transparent, #0001 calc(var(--overlap) * 0.6), #0002 var(--overlap),
+      black calc(var(--overlap) + min(24vw, 105px));
   }
   .login-box {
     position: relative;
@@ -2476,12 +2486,13 @@ input:read-only[type='date'] {
   .picture {
     order: 0;
     margin: 0;
-    mask-image: none;
+    --top-fade: black;
+    --fade-height: 10svh;
     min-height: 0;
     max-width: 65svh;
     height: calc(100svh - 68px);
     background-position: 50% 84%;
-    border-radius: 40% 40% 18px 18px;
+    border-radius: 40% 40% 0 0;
   }
   .login-box,
   .login-box:has(input[name='confirm']) {
