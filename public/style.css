@@ -323,6 +323,45 @@ nav button:hover {
   height: 18px;
 }
 
+/* Inline artwork can appear before the app modules and account data arrive. */
+.care-loading {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 14px;
+  padding: 32px;
+  color: var(--green);
+  font-weight: 550;
+}
+main > .care-loading {
+  position: fixed;
+  inset: 0;
+  background: #fcf9f1;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .loading-heart {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: heartbeat 1.6s ease-in-out infinite;
+  }
+  @keyframes heartbeat {
+    0%,
+    45%,
+    100% {
+      transform: scale(1);
+    }
+    15% {
+      transform: scale(1.17);
+    }
+    28% {
+      transform: scale(1.05);
+    }
+    36% {
+      transform: scale(1.11);
+    }
+  }
+}
+
 /* Check-in */
 .login {
   background: #fcf9f1;

@@ -34,8 +34,35 @@
   <script type="module" src="./app.js"></script>
 </head>
 <body>
+  <svg class="sr" width="0" height="0" aria-hidden="true">
+    <symbol id="caretaker-loading" viewBox="0 0 112 120">
+      <ellipse cx="56" cy="112" rx="52" ry="5" fill="#e9ddc9"/>
+      <path fill="#f1ae70" d="M9 111V51a47 47 0 0 1 94 0v60Z"/>
+      <path fill="#174c40" d="M15 108V51a41 41 0 0 1 82 0v57Z"/>
+      <path fill="none" stroke="#113f35" stroke-width="2" d="M35 17v86M56 11v92M77 17v86"/>
+      <g class="loading-heart">
+        <path fill="#ffd369" d="M56 43C52 39 43 34 43 27a7 7 0 0 1 13-3 7 7 0 0 1 13 3c0 7-9 12-13 16Z"/>
+        <path stroke="#ffdf91" stroke-width="2.5" stroke-linecap="round" d="m32 25 4 2m-4 11 4-2m44-11-4 2m4 11-4-2"/>
+      </g>
+      <path fill="#ffad45" d="M23 105Q14 91 29 72Q22 67 25 50L35 56Q40 54 45 56L54 50Q57 67 50 72Q65 91 56 106Z"/>
+      <path fill="#db7029" d="M34 56l3 9 2-10Zm8 0 1 9 4-10ZM26 76l12 4-15 1Zm-5 10 14 4-15 2Z"/>
+      <path fill="#55483f" d="M56 106Q47 93 56 77L51 79 58 67Q54 61 58 45L69 52Q75 50 80 52L90 44Q94 58 90 66L96 77 91 76Q101 94 91 107Z"/>
+      <path fill="#ffe3b5" d="M58 66Q74 77 90 65L96 77 91 76 94 85 86 79 87 84Q74 73 60 84L62 78 53 85 56 77 51 79Z"/>
+      <g fill="none" stroke-linecap="round">
+        <path stroke="#fa912f" stroke-width="10" d="M27 100q8 13 27 4"/>
+        <path stroke="#ffd38a" stroke-width="10" d="m51 105 3-1"/>
+        <path stroke="#756055" stroke-width="12" d="M63 103q24 11 36-4t-2-15"/>
+        <path stroke="#ffe3b5" stroke-width="12" d="M100 84q-4-1-7 2"/>
+      </g>
+    </symbol>
+  </svg>
   <header></header>
-  <main><p role="status">Opening Caretaker…</p></main>
+  <main>
+    <div class="care-loading" role="status">
+      <svg width="96" height="104" aria-hidden="true"><use href="#caretaker-loading"/></svg>
+      Opening Caretaker…
+    </div>
+  </main>
   <dialog aria-labelledby="dialog-title"></dialog>
   <div id="toast" role="status" hidden></div>
 </body>

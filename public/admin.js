@@ -325,7 +325,12 @@ function report() {
       <label>To<input type="date" name="end" value="${dates.end}" required></label>
       <button class="primary">Apply</button><button type="button" class="secondary" data-action="week">This week</button>
       <button type="button" class="secondary" data-action="week" data-value="last">Last week</button>
-    </form><div id="results">Loading…</div></section>`
+    </form><div id="results">
+      <div class="care-loading" role="status">
+        <svg width="56" height="60" aria-hidden="true"><use href="#caretaker-loading"/></svg>
+        Loading hours &amp; pay…
+      </div>
+    </div></section>`
   );
 }
 export async function loadReport() {
