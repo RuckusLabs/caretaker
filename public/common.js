@@ -1,0 +1,99 @@
+export const $ = (selector) => document.querySelector(selector);
+export const esc = (value) =>
+  String(value ?? '').replace(
+    /[&<>"']/g,
+    (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
+  );
+export const icon = (name) => `<svg class="icon" aria-hidden="true"><use href="./icons.svg#${name}"></use></svg>`;
+export const brand = `<a class="brand" href="./"><img src="./mark.svg" alt="">Caretaker</a>`;
+export const cap = (s) => s[0].toUpperCase() + s.slice(1);
+export const kindIcon = (k) => icon(k === 'morning' ? 'sun' : 'moon');
+export const money = (cents) => (cents / 100).toLocaleString('en-US', { style: 'currency', currency: 'USD' });
+export const format = (value, options) =>
+  new Date(value).toLocaleString('en-US', { timeZone: 'America/Phoenix', ...options });
+export const time = (ms) => format(ms, { hour: 'numeric', minute: '2-digit' });
+export const hour = (str) => time('2026-01-01T' + str + ':00-07:00');
+export const dayLabel = (iso, opts = { weekday: 'long', month: 'long', day: 'numeric' }) =>
+  format(iso + 'T12:00:00-07:00', opts);
+export const shortDay = (iso) => dayLabel(iso, { weekday: 'short', month: 'short', day: 'numeric' });
+export const range = (p) => hour(p.start) + ' – ' + hour(p.end);
+export const today = () => format(Date.now(), { weekday: 'long', month: 'long', day: 'numeric' });
+export const duration = (ms) => {
+  const min = Math.floor(Math.max(0, ms) / 60000);
+  return min < 1 ? 'Under a minute' : (min >= 60 ? Math.floor(min / 60) + 'h ' : '') + (min % 60) + 'm';
+};
+export const ago = (ms) => {
+  const min = Math.floor((Date.now() - ms) / 60000);
+  return min < 1
+    ? 'Just now'
+    : min < 60
+      ? min + 'm ago'
+      : min < 1440
+        ? Math.floor(min / 60) + 'h ago'
+        : Math.floor(min / 1440) + 'd ago';
+};
+export const when = (ms) =>
+  `<time title="${format(ms, { dateStyle: 'medium', timeStyle: 'short' })}" data-since="${ms}">${ago(ms)}</time>`;
+export const dateLine = () => `<div class="date">${icon('calendar-days')}${today()}</div>`;
+export const dialog = $('dialog');
+export const ui = { data: null, tab: '', month: '', day: '', filter: 0, actions: {}, forms: {} };
+export function modal(title, html) {
+  dialog.innerHTML = `<div class="row between"><h2 id="dialog-title">${esc(title)}</h2>
+    <button type="button" class="bare round" data-action="close" aria-label="Close">${icon('x')}</button></div>${html}<div class="error" role="alert"></div>`;
+  if (!dialog.open) dialog.showModal();
+  dialog.scrollTop = 0;
+}
+let tid;
+export function toast(text) {
+  clearTimeout(tid);
+  $('#toast').textContent = text;
+  $('#toast').hidden = false;
+  tid = setTimeout(() => ($('#toast').hidden = true), 4000);
+}
+const apiHost = $('meta[name="caretaker-api"]')?.content || '';
+const storageKey = 'caretaker-session';
+export async function api(path, data) {
+  const device = localStorage.getItem('caretaker-device') || crypto.randomUUID();
+  localStorage.setItem('caretaker-device', device);
+  const headers = { 'X-Caretaker-Device': device };
+  const token = sessionStorage.getItem(storageKey);
+  if (apiHost && token) headers.Authorization = 'Bearer ' + token;
+  const res = await fetch(
+    apiHost + '/api/' + path,
+    data
+      ? { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(data) }
+      : { headers },
+  );
+  const result = await res.json();
+  if (result.token) sessionStorage.setItem(storageKey, result.token);
+  if (path === 'logout' || (path.startsWith('state') && !result.user)) sessionStorage.removeItem(storageKey);
+  if (!res.ok) {
+    if (res.status === 401 && ui.data?.user) location.replace('./');
+    throw new Error(result.error);
+  }
+  return result;
+}
+export const footer = (
+  text = 'Save changes',
+  danger = false,
+) => `<div class="row actions"><button type="button" class="secondary" data-action="close">Cancel</button>
+  <button class="${danger ? 'danger' : 'primary'}">${esc(text)}</button></div>`;
+export const shiftTag = (kind) => `<span class="tag ${kind}">${kindIcon(kind)}${cap(kind)}</span>`;
+export const empty = (text) => `<p class="empty">${esc(text)}</p>`;
+export const addDay = (day, n) => new Date(Date.parse(day) + n * 86400000).toISOString().slice(0, 10);
+export function taskList(tasks) {
+  return tasks
+    .map(
+      (t) =>
+        `<div class="task-line ${t.done ? 'finished' : ''}">${icon(t.done ? 'circle-check' : 'clock-3')}<span>${esc(t.title)}</span><small>${t.done ? time(t.done) : t.activity ? 'As needed' : '—'}</small></div>`,
+    )
+    .join('');
+}
+export function ask(title, text, button, fn) {
+  ui.forms.confirm = fn;
+  modal(title, `<form data-form="confirm"><p>${esc(text)}</p>${footer(button, true)}</form>`);
+}
+export const timeFields = (
+  plan,
+) => `<div class="split"><label>Starts<input type="time" name="start" value="${plan.start}" required></label>
+  <label>Ends<input type="time" name="end" value="${plan.end}" required></label></div>`;

@@ -1,0 +1,119 @@
+import { DatabaseSync } from 'node:sqlite';
+import { mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
+
+export const windows = {
+  morning: { start: '07:00', end: '13:00' },
+  evening: { start: '16:00', end: '20:00' },
+};
+export const supplies = ['Gloves', 'Diapers', 'Wet wipes', 'Groceries'];
+export const optional = { bath: 'Give a bath', litter: 'Take out cat litter' };
+const chores = ['Refill cat food and water', 'Wipe down surfaces', 'Check supplies and groceries'];
+const defaults = {
+  morning: [
+    'Help with washing and dressing',
+    'Prepare breakfast and a drink',
+    'Start laundry',
+    ...chores,
+    'Set out lunch or a snack',
+  ],
+  evening: [
+    'Prepare dinner and a drink',
+    'Help with evening hygiene',
+    'Put away laundry',
+    ...chores,
+    'Settle in for bed with water and a charged phone',
+  ],
+};
+
+export function openStore(file) {
+  if (file !== ':memory:') mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+  const db = new DatabaseSync(file);
+  db.exec(`
+    PRAGMA journal_mode=WAL;
+    PRAGMA foreign_keys=ON;
+    PRAGMA busy_timeout=5000;
+
+    CREATE TABLE IF NOT EXISTS users (
+      id INTEGER PRIMARY KEY, name TEXT NOT NULL, phone TEXT, email TEXT UNIQUE,
+      rate INTEGER DEFAULT 0 NOT NULL, password TEXT, invitation TEXT, expires INTEGER,
+      admin INTEGER DEFAULT 0 NOT NULL, archived INTEGER DEFAULT 0 NOT NULL
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS phone_suffix ON users(substr(phone,-4)) WHERE archived=0;
+    CREATE TABLE IF NOT EXISTS sessions (
+      id TEXT PRIMARY KEY, user INTEGER NOT NULL REFERENCES users, expires INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS limits (
+      key TEXT PRIMARY KEY, attempts INTEGER NOT NULL, expires INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS templates (kind TEXT PRIMARY KEY, items TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS schedule (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, user INTEGER NOT NULL REFERENCES users, day TEXT NOT NULL,
+      kind TEXT NOT NULL, start TEXT NOT NULL, end TEXT NOT NULL, reminded INTEGER DEFAULT 0,
+      UNIQUE(user, day, kind)
+    );
+    CREATE TABLE IF NOT EXISTS shifts (
+      id INTEGER PRIMARY KEY, user INTEGER NOT NULL REFERENCES users, day TEXT NOT NULL, kind TEXT NOT NULL,
+      plan INTEGER UNIQUE REFERENCES schedule, name TEXT NOT NULL, rate INTEGER NOT NULL,
+      entered INTEGER NOT NULL, exited INTEGER, notes TEXT DEFAULT '', reminded INTEGER DEFAULT 0
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS one_open ON shifts(user) WHERE exited IS NULL;
+    CREATE TABLE IF NOT EXISTS tasks (
+      id INTEGER PRIMARY KEY, shift INTEGER NOT NULL REFERENCES shifts, title TEXT NOT NULL,
+      activity TEXT, done INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS tasks_by_shift ON tasks(shift);
+    CREATE TABLE IF NOT EXISTS stock (
+      item TEXT PRIMARY KEY, level TEXT NOT NULL, note TEXT NOT NULL, updated INTEGER NOT NULL,
+      user INTEGER NOT NULL REFERENCES users
+    );
+    CREATE TABLE IF NOT EXISTS groceries (
+      id INTEGER PRIMARY KEY, title TEXT NOT NULL, added INTEGER NOT NULL, bought INTEGER,
+      user INTEGER NOT NULL REFERENCES users
+    );
+    CREATE TABLE IF NOT EXISTS messages (
+      id INTEGER PRIMARY KEY, user INTEGER NOT NULL REFERENCES users, body TEXT NOT NULL, created INTEGER NOT NULL,
+      seen INTEGER DEFAULT 0
+    );
+    CREATE INDEX IF NOT EXISTS messages_by_user ON messages(user,created);
+    CREATE TABLE IF NOT EXISTS outbox (
+      id INTEGER PRIMARY KEY, event TEXT NOT NULL UNIQUE, message INTEGER NOT NULL REFERENCES messages,
+      kind TEXT NOT NULL, created INTEGER NOT NULL, sent INTEGER, attempts INTEGER DEFAULT 0, retry INTEGER DEFAULT 0
+    );
+    CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS subscriptions (
+      endpoint TEXT PRIMARY KEY, user INTEGER NOT NULL REFERENCES users, subscription TEXT NOT NULL
+    );
+  `);
+  const store = {
+    db,
+    run: (sql, ...args) => db.prepare(sql).run(...args),
+    one: (sql, ...args) => db.prepare(sql).get(...args),
+    all: (sql, ...args) => db.prepare(sql).all(...args),
+    transaction(fn) {
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        const result = fn();
+        db.exec('COMMIT');
+        return result;
+      } catch (err) {
+        db.exec('ROLLBACK');
+        throw err;
+      }
+    },
+  };
+  for (const [kind, items] of Object.entries(defaults)) {
+    store.run('INSERT OR IGNORE INTO templates VALUES (?,?)', kind, JSON.stringify(items));
+  }
+  return store;
+}
+
+// The household runs on Arizona time (UTC−07 year-round), including for visiting admins.
+export function phoenix(ms) {
+  const local = new Date(ms - 7 * 3600000).toISOString();
+  return { day: local.slice(0, 10), time: local.slice(11, 16) };
+}
+export const instant = (day, time) => Date.parse(day + 'T' + time + ':00-07:00');
+export function templates(store) {
+  return Object.fromEntries(store.all('SELECT * FROM templates').map((t) => [t.kind, JSON.parse(t.items)]));
+}

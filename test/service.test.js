@@ -1,0 +1,243 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { application } from '../server/http.js';
+import { instant, phoenix } from '../server/store.js';
+
+const admin = { email: 'test@example.org', password: 'isolated-test-account' };
+const webOrigin = 'https://ruckuslabs.co';
+const person = { name: 'Test One', phone: '2025550100', rate: 2300 };
+const first = { last: '0100', pin: '0025' };
+async function setup(t, options = {}) {
+  const out = [];
+  const app = application({
+    file: ':memory:',
+    send: async (sub, payload) => out.push(JSON.parse(payload).body),
+    ...options,
+  });
+  await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+  t.after(() => app.server.close());
+  const root = 'http://localhost:' + app.server.address().port;
+  function client(origin = root) {
+    let cookie = '',
+      token = '';
+    const device = randomUUID();
+    return async (path, data, status = 200) => {
+      const res = await fetch(root + '/api/' + path, {
+        method: data ? 'POST' : 'GET',
+        headers: {
+          origin,
+          'content-type': 'application/json',
+          cookie,
+          authorization: 'Bearer ' + token,
+          'x-caretaker-device': device,
+        },
+        body: data ? JSON.stringify(data) : undefined,
+      });
+      if (res.headers.has('set-cookie')) cookie = res.headers.get('set-cookie').split(';')[0];
+      const json = await res.json();
+      if (json.token) token = json.token;
+      assert.equal(res.status, status, path + ': ' + (json.error || 'unexpected status'));
+      return json;
+    };
+  }
+  return { ...app, root, out, client };
+}
+test('Public website uses scoped sessions, setup key and one-time invitation', async (t) => {
+  const { client, root } = await setup(t, { secure: true, setupKey: 'test', webOrigin });
+  const a = client(webOrigin),
+    c = client(webOrigin);
+  const res = await fetch(root + '/api/state', { method: 'OPTIONS', headers: { origin: webOrigin } });
+  assert.equal(res.headers.get('access-control-allow-origin'), webOrigin);
+  await client('https://example.org')('admin-login', admin, 403);
+  await a('admin-login', admin, 403);
+  await a('admin-login', { ...admin, setupKey: 'test' });
+  assert.equal((await a('state')).user.admin, true);
+  assert.equal((await c('state')).people, undefined);
+  await c('person', person, 401);
+  const { code } = await a('person', person);
+  await a('person', { ...person, phone: '3035550100' }, 409);
+  assert.deepEqual(await c('identify', { last: first.last }), { first: true });
+  await c('login', first, 401);
+  await c('login', { ...first, code });
+  assert.deepEqual(await c('identify', { last: first.last }), { first: false });
+  const state = await c('state');
+  assert.equal(state.people, undefined);
+  assert.equal(state.user.phone, undefined);
+  await c('person', person, 403);
+  await c('report?start=2026-01-01&end=2026-12-31', null, 403);
+  await c('logout', {});
+  assert.equal((await c('state')).user, undefined);
+  await c('login', { ...first, pin: '5555', code }, 401);
+  await c('login', first);
+  const { id } = (await a('state')).people[0];
+  const reset = await a('person', { id, action: 'reset' });
+  assert.equal((await c('state')).user, undefined);
+  await c('login', { ...first, code }, 401);
+  await c('login', { ...first, code: reset.code });
+});
+test('Schedules, both task lists, server time, isolation, shared stock, groceries and historical rates', async (t) => {
+  const { client, store } = await setup(t);
+  const a = client(),
+    c = client(),
+    other = client();
+  await a('admin-login', admin);
+  await c('login', { ...first, ...(await a('person', person)) });
+  await other('login', {
+    last: '0101',
+    pin: '5511',
+    ...(await a('person', { ...person, name: 'Two', phone: '2025550101' })),
+  });
+  const { day, user } = await c('state');
+  const plan = { user: user.id, day, kind: 'morning', start: '07:15', end: '13:30' };
+  await a('plan', plan);
+  await a('plan', { ...plan, kind: 'evening' }, 409);
+  await a('plan', { ...plan, kind: 'evening', start: '18:00', end: '21:30' });
+  const schedule = (await c('state')).schedule;
+  assert.equal(schedule.length, 2);
+  assert.equal((await other('state')).schedule.length, 0);
+  await c('clock-in', { kind: 'morning' });
+  await c('clock-in', { kind: 'morning' }, 409);
+  const { active } = await c('state');
+  assert.equal(active.plan, schedule[0].id);
+  await a('plan', { id: active.plan, remove: true }, 409);
+  const task = { id: active.tasks.find((t) => t.activity === 'bath').id, shift: active.id, done: true };
+  await other('task', task, 409);
+  const before = Date.now();
+  await c('task', { ...task, timestamp: 1 });
+  const bath = (await other('state')).latest.bath.done;
+  assert.ok(bath >= before && bath <= Date.now());
+  await c('task', task);
+  assert.equal((await c('state')).latest.bath.done, bath);
+  await c('task', { ...task, done: false });
+  assert.equal((await c('state')).latest.bath, null);
+  await c('task', task);
+  await c('task', { ...task, id: active.tasks.find((t) => t.activity === 'litter').id });
+  await c('stock', { item: 'Wet wipes', level: 'Low', note: '1 pack' });
+  await other('grocery', { title: 'Apples' });
+  const item = (await c('state')).groceries[0];
+  await c('grocery', { id: item.id, bought: true });
+  const shared = await other('state');
+  assert.ok(shared.groceries[0].bought);
+  assert.equal(shared.stock[0].note, '1 pack');
+  assert.ok(shared.latest.litter.done);
+  await a('template', { kind: 'morning', items: ['New item'] });
+  await a('person', { ...person, id: user.id, rate: 1500 });
+  await other('clock-out', { shift: active.id }, 409);
+  store.run('UPDATE shifts SET entered=entered-5400500 WHERE id=?', active.id);
+  await c('clock-out', { shift: active.id, notes: 'Sample note' });
+  await c('task', task, 409);
+  const [row] = await a('report?start=' + day + '&end=' + day);
+  assert.equal(row.rate, 2300);
+  assert.equal(row.hours, 2);
+  assert.equal(row.notes, 'Sample note');
+  assert.equal(row.tasks[0].title, active.tasks[0].title);
+  await c('clock-in', { kind: 'evening' });
+  const evening = (await c('state')).active;
+  assert.notEqual(evening.tasks[0].title, active.tasks[0].title);
+  assert.equal((await a('state')).shifts.length, 2);
+});
+test('Alerts use opt-in subscriptions and reminders fire once per shift', async (t) => {
+  const { client, out, notifications } = await setup(t);
+  const a = client(),
+    c = client();
+  await a('admin-login', admin);
+  await c('login', { ...first, ...(await a('person', person)) });
+  const { day, user } = await c('state');
+  const sub = {
+    endpoint: 'https://fcm.googleapis.com/test',
+    keys: { auth: Buffer.alloc(16).toString('base64url'), p256dh: Buffer.alloc(65).toString('base64url') },
+  };
+  await c('subscribe', { ...sub, endpoint: 'https://example.org' }, 400);
+  await c('subscribe', sub);
+  await a('plan', { day, user: user.id, kind: 'morning', start: '07:00', end: '13:00' });
+  notifications.tick(instant(day, '06:45'));
+  notifications.tick(instant(day, '06:46'));
+  assert.equal(out.length, 2);
+  assert.match(out[1], /starts soon/);
+  await c('subscribe', { ...sub, disable: true });
+  await a('plan', { day, user: user.id, kind: 'evening', start: '16:00', end: '20:00' });
+  assert.equal(out.length, 2);
+  assert.equal((await c('state')).messages.length, 3);
+});
+test('Invalid attempts are rate limited and day boundaries follow Phoenix', async (t) => {
+  const { client } = await setup(t);
+  const c = client();
+  for (let i = 0; i < 6; i++) await c('login', first, 401);
+  await c('login', first, 429);
+  assert.equal(phoenix(Date.parse('2026-12-29T06:59:00Z')).day, '2026-12-28');
+});
+
+test('Missed shift push at 30 min, email at 45, read receipts cancel individual emails', async (t) => {
+  let dispatches = 0;
+  const { client, notifications, out } = await setup(t, {
+    mailKey: 'testing',
+    dispatch: (cb) => {
+      dispatches++;
+      cb();
+    },
+  });
+  const a = client(),
+    c = client();
+  await a('admin-login', admin);
+  await c('login', { ...first, ...(await a('person', person)) });
+  const { user, day: today } = await c('state');
+  await a('subscribe', {
+    endpoint: 'https://fcm.googleapis.com/test',
+    keys: { auth: Buffer.alloc(16).toString('base64url'), p256dh: Buffer.alloc(65).toString('base64url') },
+  });
+  const day = '2098-04-01';
+  await a('plan', { day, user: user.id, kind: 'morning', start: '08:15', end: '12:00' });
+  const cutoff = instant(day, '08:45');
+  notifications.tick(cutoff - 1);
+  assert.equal(dispatches, 0);
+  assert.equal(out.length, 0);
+  notifications.tick(cutoff);
+  notifications.tick(cutoff + 60000);
+  assert.equal(out.length, 1);
+  assert.match(out[0], /Missed check-in/);
+  notifications.tick(cutoff + 900000 - 1);
+  assert.equal(dispatches, 0);
+  notifications.tick(cutoff + 900000);
+  assert.equal(dispatches, 1);
+  const { mail } = notifications;
+  assert.throws(() => mail.exchange('Bearer incorrect', {}));
+  const read = (now = cutoff + 900000) => mail.exchange('Bearer testing', {}, now).pending;
+  assert.equal(read(cutoff + 900000 - 1).length, 0);
+  assert.deepEqual(mail.exchange('Bearer testing', { verifyOnly: true }), { ok: true });
+  assert.deepEqual(JSON.parse(JSON.stringify(read())), [{ id: 1, kind: 'missed', email: admin.email }]);
+  mail.exchange('Bearer testing', { ack: 1 });
+  assert.equal(read().length, 0);
+  await a('plan', { day: today, user: user.id, kind: 'evening', start: '23:58', end: '23:59' });
+  await c('clock-in', { kind: 'evening' });
+  notifications.tick(instant(today, '23:58') + 1800000);
+  assert.equal(dispatches, 1);
+  await c('feedback', { category: 'normal', message: 'Ordinary note' });
+  assert.equal(dispatches, 1);
+  await c('feedback', { category: 'urgent', message: 'Private detail' });
+  await c('feedback', { category: 'supply', message: 'More gloves' });
+  await c('stock', { item: 'Diapers', level: 'Low', note: 'two left' });
+  await c('stock', { item: 'Diapers', level: 'Low', note: 'two left' });
+  const { active } = await c('state');
+  await c('clock-out', { shift: active.id, urgent: true, notes: 'Private note' });
+  assert.equal(dispatches, 1);
+  const messages = (await a('state')).messages;
+  const urgent = messages.find((m) => m.body.includes('Private detail'));
+  assert.equal(read(Date.now()).length, 0);
+  assert.equal(out.length, 5);
+  assert.equal(urgent.seen, 0);
+  await a('seen', {}, 404);
+  await c('seen', { id: urgent.id });
+  assert.equal(read().length, 4);
+  await a('seen', { id: urgent.id });
+  mail.flush(Date.now() + 900000);
+  assert.equal(dispatches, 2);
+  assert.equal(read().length, 3);
+  assert.deepEqual(
+    read().map((m) => m.kind),
+    ['supply', 'supply', 'urgent'],
+  );
+  assert.ok(!JSON.stringify(read()).includes('Private'));
+  assert.ok((await a('state')).messages.some((m) => m.body.includes('Private detail')));
+  assert.ok(!(await c('state')).messages.some((m) => m.body.includes('Private detail')));
+});

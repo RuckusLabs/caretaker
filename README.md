@@ -1,230 +1,46 @@
-# Caretaker Check-In
+# Caretaker
 
-A small static web app for caretakers to sign in/out of shifts, work through
-a shift checklist, and see a summary of hours worked. A weekly GitHub
-Actions job emails a summary table of hours per caretaker every Monday
-morning. A separate admin page lets you manage the caretaker roster and
-review hours/pay for any date range.
+[Caregiver check-in](https://ruckuslabs.co/caretaker/) · [Admin sign-in](https://ruckuslabs.co/caretaker/admin.html)
 
-## How it works
+Caretaker runs one household on Arizona time. The web interface is a progressive web app. A Node service stores records in SQLite and handles authentication, timestamps, scheduling, Web Push and delayed email notifications.
 
-- **Frontend**: plain HTML/CSS/JS, hosted on GitHub Pages. No build step.
-  `index.html` is the caretaker check-in app; `admin.html` is the admin
-  dashboard.
-- **Data storage**: [Supabase](https://supabase.com) (free tier Postgres).
-  The browser talks to Supabase directly using its public "anon" key.
-- **Weekly email**: a GitHub Actions workflow (`.github/workflows/weekly-email.yml`)
-  runs every Monday at 7:15am MST, queries Supabase for the past week's
-  completed shifts, and sends a summary email via [Resend](https://resend.com)
-  (free tier).
+## Using the app
 
-Caretakers pick their name from a dropdown (populated from a `caretakers`
-table in Supabase) and enter their phone number as a PIN to sign in. There's
-no real authentication behind this — it just has to match the phone number
-on file — which is an accepted tradeoff for a low-stakes, internal
-family/care tool. A "Someone else (not listed)" option lets an unregistered
-person sign in by typing their own name, phone number, and hourly rate —
-doing so also adds them to the `caretakers` table (matched/deduplicated by
-phone number), so they show up in the dropdown by name on their next shift
-instead of needing "Someone else" again.
+1. Sign in as the admin. Under **Caregivers**, add each person's name, phone number and hourly rate. Send their one-time invitation privately. Each caregiver needs a distinct phone suffix. Links expire in seven days. A new invitation or a PIN reset revokes previous sessions and notification subscriptions.
+2. Use **Calendar** to assign morning and evening shifts. Select a date and caregiver to see planned tasks, actual hours and completion times. The default hours are 7 AM to 1 PM and 4 PM to 8 PM. A shift can be scheduled at different times within the same Arizona day.
+3. Caregivers open their invitation, enter their last four phone digits and choose a four-digit PIN. On a return visit they enter the same digits and PIN. A caregiver can clock in outside their scheduled window. An open shift follows the caregiver across devices and survives sign-out.
+4. Tapping a task records server time. Tapping it again clears it while the shift is open. Bath and litter are optional tasks. Their latest completion times appear under **Household** along with shared supply levels and a grocery list. An incomplete checklist never prevents clock-out.
+5. **Checklists** edits the default task lists for future shifts. **Hours & pay** uses the rate stored at clock-in and rounds each shift to the nearest hour, with exactly 30 minutes rounded down.
 
-The admin page (`admin.html`), by contrast, sits behind a real login
-(Supabase Auth email/password) since it can edit rates and see full history —
-see [Admin page](#admin-page) below.
+## Notifications
 
-## Setup
+Open the bell on a personal device to enable Web Push. On iPhone or iPad, first add the site to the Home Screen and open it from there. Notifications stay enabled after sign-out until disabled. A caregiver gets assignment changes, a reminder 15 minutes before a planned shift and a clock-out reminder at its end.
 
-### 1. Supabase
+The admin receives an in-app alert and optional Web Push for urgent feedback, urgent shift notes, explicit supply requests, stock changing to Low or Out, and a scheduled shift without a check-in after 30 minutes. Open the individual alert to mark it read. Viewing the notification list leaves other alerts unread. After 15 minutes unread, the service queues a generic email to the admin. A missed shift therefore becomes eligible for email 45 minutes after its planned start. The worker checks every 30 seconds and rechecks unread status before releasing email to the delivery job. The message details stay inside the app.
 
-1. Create a free project at [supabase.com](https://supabase.com).
-2. In the SQL editor, run the contents of `supabase/schema.sql`. It's safe
-   to re-run any time (e.g. after pulling schema updates) — it uses
-   `if not exists` everywhere and won't touch existing check-in history or
-   caretaker edits.
-3. Under **Project Settings → API**, copy:
-   - the **Project URL**
-   - the **anon public** key
-   - the **service_role** key (keep this one secret — server-side only)
-4. Under **Authentication → Providers**, confirm **Email** is enabled
-   (it is by default).
-5. Under **Authentication → Users**, click **Add user** and create yourself
-   an admin account (your email + a password). Check **Auto Confirm User**
-   so it doesn't require an email confirmation step. This is the login for
-   `admin.html` — anyone with these credentials can manage caretakers and
-   view all check-in history, so keep the password private.
+Delivery depends on the host, network, browser permissions, GitHub Actions and Resend. It can be delayed. Use direct contact for emergencies.
 
-### 2. Resend
+## Local development
 
-1. Create a free account at [resend.com](https://resend.com).
-2. Get an API key under **API Keys**.
-3. Either verify your own sending domain, or use Resend's shared
-   `onboarding@resend.dev` sender for testing (already the default below).
+Use Node 24 or newer and npm.
 
-### 3. Configure the frontend
-
-Edit `config.js` and fill in your Supabase project URL and anon key:
-
-```js
-window.CARETAKER_CONFIG = {
-  SUPABASE_URL: "https://your-project-ref.supabase.co",
-  SUPABASE_ANON_KEY: "your-anon-key",
-};
+```sh
+npm ci
+npm test
+npm start
 ```
 
-These are safe to commit — the anon key is meant to be public and is
-restricted by the row-level security policies in `supabase/schema.sql`.
+Open http://localhost:4781/admin.html for local setup. A fresh local database accepts the first admin registration from the loopback app. The tests use in-memory databases and simulated push and email transports.
 
-### 4. Configure the weekly email (GitHub Actions secrets)
+## Deployment
 
-In the repo's **Settings → Secrets and variables → Actions**, add:
+The static UI lives at /caretaker/ on the Ruckus Labs site. The root HTML files in this repository redirect old bookmarks. Files under legacy/ and supabase/ describe the retired prototype. Its Supabase data and weekly job are separate from the current app.
 
-| Secret | Value |
-|---|---|
-| `SUPABASE_URL` | your Supabase project URL |
-| `SUPABASE_SERVICE_ROLE_KEY` | your Supabase service_role key (keep secret) |
-| `RESEND_API_KEY` | your Resend API key |
-| `RECIPIENT_EMAIL` | who receives the weekly summary — one email, or a comma-separated list (e.g. `a@x.com, b@y.com`) |
-| `FROM_EMAIL` (optional) | e.g. `Caretaker App <noreply@yourdomain.com>`, if you've verified a domain in Resend |
+- Run server/index.js as a single persistent process. Set PUBLIC_URL to the HTTPS origin of its reverse proxy and WEB_ORIGIN to the static site's origin. Keep the process bound to 127.0.0.1 behind the local TLS proxy. Only set TRUST_PROXY=1 when that proxy controls the final forwarded client IP.
+- DATA_DIR must point to a private writable directory outside the published assets. Set SETUP_KEY_FILE to a protected file containing a random bootstrap secret. Remote first-admin registration requires this key. For local provisioning, run scripts/create-admin.mjs with DATA_DIR set, supplying the email and phone via standard input. It creates an owner-only password file once. Transfer it to a password manager and store the secret securely.
+- Run `PUBLIC_URL=https://api.example.org node scripts/build-site.mjs dist` and publish the contents of dist/ at /caretaker/. Only the allowlisted assets are copied. The site requests no indexing and includes a 1200 × 630 link preview. It relies on authentication for private data.
+- Set PUSH_CONTACT to a valid contact URL or mailto URI. The database stores VAPID keys. Keep them stable when migrating hosts.
+- For alerts, set MAIL_KEY_FILE to a separate random secret file. Set matching GitHub Actions secrets CARETAKER_MAIL_KEY, CARETAKER_MAIL_URL (the HTTPS origin plus /api/mail), RESEND_API_KEY and FROM_EMAIL. The service uses an authenticated GitHub CLI to dispatch caretaker-alerts.yml. A manual run defaults to verification only. The verification job has no Resend credentials. Automatic delivery retries with a stable provider idempotency key.
+- For a consistent backup use SQLite's online backup command on caretaker.sqlite. Protect backups like the live database. Never publish private settings, passwords, SQLite files or their WAL files.
 
-You can trigger the workflow manually from the **Actions** tab
-("Run workflow") to test it before waiting for Monday — see
-[Testing the weekly email](#testing-the-weekly-email) below for a way to do
-this without touching real check-in data or the real recipient list.
-
-### 5. Enable GitHub Pages
-
-Repo **Settings → Pages** → set source to the branch this app lives on
-(root folder). The app will be served at your repo's Pages URL, e.g.
-`https://you.github.io/caretaker/` for the check-in app and
-`https://you.github.io/caretaker/admin.html` for the admin page.
-
-## Admin page
-
-Open `admin.html` (e.g. `https://you.github.io/caretaker/admin.html`) and
-sign in with the admin account you created in Supabase (see setup step 5
-above). No public link to it exists anywhere in the check-in app — bookmark
-the URL yourself.
-
-It has two tabs:
-
-- **Weekly Allocation** — pick any date range (defaults to the current week;
-  "This Week"/"Last Week" buttons for quick switching) and see hours, rate,
-  and amount owed per caretaker for that range, plus a collapsible list of
-  every individual check-in — the same "go back in time" view the weekly
-  email sends, but for any period you choose, on demand.
-- **Caretakers** — add, edit, or remove caretakers directly (name, phone,
-  hourly rate), no code or SQL required. Changes take effect immediately in
-  the check-in app's dropdown.
-
-Everyone who can sign in by name (rather than using "Someone else") lives in
-a `caretakers` table in Supabase, managed entirely from this page now. The
-dropdown shows names as "First L." (e.g. "Jane D.") when a last name is
-given, but the full name is still what's stored and shown in the weekly
-email, so it stays unambiguous for payment purposes. Changing a caretaker's
-rate only affects future shifts — each check-in stores the rate that was in
-effect at sign-in time, so past pay totals don't change retroactively.
-
-If you ever need to edit the roster directly in SQL instead (bulk import,
-troubleshooting), it's the `caretakers` table — see its `create table` in
-`supabase/schema.sql` for the shape (`name`, `phone`, `rate`). There's no
-seed data in that file on purpose, since this repo is public — add your
-actual roster from the admin page after running the schema, not by
-committing names/numbers into `schema.sql`.
-
-## Testing the weekly email
-
-To preview or test the email — after a styling change, or just to check it
-still works — without waiting for Monday, touching real check-in data, or
-emailing your real recipient list:
-
-1. Go to the repo's **Actions** tab → **Weekly caretaker summary email** →
-   **Run workflow**.
-2. Check the **"Send a test email using sample data"** box. This skips
-   Supabase entirely and renders the email with a few fabricated sample
-   caretakers/shifts, so it works even if there's no real data for the
-   current week.
-3. Optionally fill in **"test_recipient"** with your own email address to
-   send it there instead of the real `RECIPIENT_EMAIL` list — handy if that
-   list includes other people.
-4. Click **Run workflow**. The email arrives with `[TEST]` prepended to the
-   subject line so it's never confused with a real weekly summary.
-
-Leaving both inputs at their defaults (unchecked, blank) and running the
-workflow sends the real thing early, using live Supabase data and the real
-recipient list — useful once you want to confirm an actual send works, but
-not what you want for routine style testing.
-
-## Editing the checklist
-
-Edit `checklists.js`. `general` items show on every shift; `morning` and
-`afternoon` are shift-specific. The shift is auto-detected by time of day
-against `CARETAKER_SHIFT_WINDOWS` (24h clock) — by default morning is
-7am–1pm and afternoon is 4pm–8pm. Signing in outside both windows (running
-early or late) falls back to whichever shift is closer in time.
-
-## End-of-shift fields
-
-Below the checklist, every shift also asks for:
-
-- **Bowel movement** — checkbox.
-- **Ate** — Some / Most / All (or left as "Not specified").
-- **Notes** — free text for anything notable during the shift.
-
-None of these are required to sign out. They're stored on the check-in row
-in Supabase (`bowel_movement`, `ate`, `notes`) and shown on the caretaker's
-own summary screen after signing out, in the weekly email's "All check-ins"
-detail table, and in the admin page's "All check-ins in range" detail table
-for any date range you review.
-
-Which checklist items were actually checked off is tracked too (it was
-always saved to the check-in row, in `checklist`) and shown alongside the
-above: the weekly email shows a quick count (e.g. "4/6"), and the admin
-page's detail table has an expandable "4/6 completed" per row that lists
-every item and whether it was checked.
-
-### Instant email when notes are submitted
-
-By default, notes only reach you in the weekly email or when you check the
-admin page. If you'd rather get an email the moment a caretaker submits
-notes at sign-out (instead of waiting), set up `supabase/notify-shift-notes.sql`:
-
-1. Open that file and fill in your real Resend API key and recipient
-   email(s) in place of `YOUR_RESEND_API_KEY` and `YOUR_RECIPIENT_EMAIL`
-   (that one can be a single address or a comma-separated list, same as the
-   weekly email's `RECIPIENT_EMAIL` secret).
-2. Paste the filled-in version into the Supabase SQL editor and run it.
-   **Don't commit the filled-in version** — this file embeds a real secret
-   directly in SQL (unlike `schema.sql`, which never contains secrets),
-   which is why it's kept out of the normal setup flow.
-3. That's it — no code deploy, no Edge Function. It works via a Postgres
-   trigger that calls Resend directly (using the `pg_net` extension, the
-   same mechanism behind Supabase's own Database Webhooks) whenever a
-   check-in's `notes` field goes from empty to non-empty on a completed
-   shift. It fires exactly once per shift with notes — not on every
-   checklist-toggle update during the shift, and not if notes are left
-   blank.
-
-If you ever need to change the embedded key/recipient later, just re-run
-the file with updated values — `create or replace function` and the
-`drop trigger if exists` make it safe to re-run.
-
-## Known limitations
-
-- The phone-number PIN is not real authentication — sign-in just checks it
-  matches the selected caretaker's phone on file. Acceptable for this use
-  case; revisit if the app scope grows. The admin page is different: it
-  requires a real Supabase Auth login.
-- Because there's no login tying a browser to a caretaker, anyone who knows
-  (or guesses) a check-in's id could edit it via the Supabase API. The
-  `caretakers` table doesn't have this problem — only an authenticated
-  admin can write to it.
-- The weekly email cron runs in UTC; adjust the `cron` line in
-  `.github/workflows/weekly-email.yml` for your timezone (currently set for
-  7:15am MST, which has no DST to worry about).
-- The rate on each check-in is captured at sign-in time (from the
-  `caretakers` table, or typed in for an unlisted entry), so past pay
-  totals don't change retroactively if you edit a caretaker's rate later.
-- `admin.html` isn't linked from anywhere in the check-in app, but it's not
-  hidden either — anyone who finds/guesses the URL hits a real login wall,
-  so this is fine for an internal tool, just don't treat the URL itself as
-  a secret.
+The production Mac runs a separate installation under its user's Library/Application Support/Caretaker/app via the local.ruckuslabs.caretaker launch agent. Keep the Mac awake, signed in and connected to the internet. Source changes require updating that installation and restarting the service. GitHub Pages deploys the UI from the ruckuslabs.co repository.

@@ -1,0 +1,114 @@
+import { mailQueue } from './mail.js';
+import webpush from 'web-push';
+import { check, field } from './auth.js';
+import { instant, windows } from './store.js';
+
+export function alerts(
+  store,
+  { subject = 'mailto:admin@example.com', send = webpush.sendNotification, ...options } = {},
+) {
+  const mail = mailQueue(store, options);
+  const { run, one, all } = store;
+  if (!one("SELECT 1 FROM settings WHERE key='push'")) {
+    run("INSERT INTO settings VALUES('push',?)", JSON.stringify(webpush.generateVAPIDKeys()));
+  }
+  const keys = JSON.parse(one("SELECT value FROM settings WHERE key='push'").value);
+  async function deliver(record, body, notice) {
+    try {
+      await send(JSON.parse(record.subscription), JSON.stringify({ body, notice }), {
+        vapidDetails: { subject, ...keys },
+        TTL: 900,
+        timeout: 10000,
+      });
+    } catch (error) {
+      if ([404, 410].includes(error.statusCode))
+        run('DELETE FROM subscriptions WHERE endpoint=?', record.endpoint);
+      else console.warn('Could not deliver a push alert', error.statusCode || 'network error');
+    }
+  }
+  function notify(id, body) {
+    run('INSERT INTO messages(user,body,created) VALUES(?,?,?)', id, body, Date.now());
+    for (const sub of all('SELECT * FROM subscriptions WHERE user=?', id)) void deliver(sub, body);
+  }
+  function alertAdmin(kind, detail, event, now) {
+    const alert = mail.enqueue(kind, detail, event, now);
+    if (alert)
+      for (const sub of all('SELECT * FROM subscriptions WHERE user=?', alert.user))
+        void deliver(
+          sub,
+          { urgent: 'Urgent feedback', supply: 'Supply request', missed: 'Missed check-in' }[kind] +
+            '. Open Caretaker to review.',
+          alert.message,
+        );
+  }
+  function subscribe(id, b) {
+    const endpoint = field(b.endpoint, 2000);
+    if (b.disable) {
+      run('DELETE FROM subscriptions WHERE endpoint=? AND user=?', endpoint, id);
+      return { ok: true };
+    }
+    const url = URL.parse(endpoint);
+    check(
+      url &&
+        url.protocol === 'https:' &&
+        !url.port &&
+        !url.username &&
+        !url.password &&
+        /^(fcm\.googleapis\.com|(?:[a-z0-9-]+\.)*push\.apple\.com|(?:[a-z0-9-]+\.)*push\.services\.mozilla\.com|(?:[a-z0-9-]+\.)*notify\.windows\.com)$/.test(
+          url.hostname,
+        ),
+      'Unsupported browser push service.',
+    );
+    const keys = { auth: field(b.keys?.auth, 32), p256dh: field(b.keys?.p256dh, 100) };
+    check(
+      Buffer.from(keys.auth, 'base64url').length === 16 && Buffer.from(keys.p256dh, 'base64url').length === 65,
+      'Invalid notification subscription.',
+    );
+    check(
+      one('SELECT count(*) n FROM subscriptions WHERE user=? AND endpoint<>?', id, endpoint).n < 10,
+      'Too many devices.',
+    );
+    run('INSERT OR REPLACE INTO subscriptions VALUES(?,?,?)', endpoint, id, JSON.stringify({ endpoint, keys }));
+    return { ok: true };
+  }
+  function missed(now = Date.now()) {
+    const plans = all(`SELECT s.*,u.name FROM schedule s JOIN users u ON u.id=s.user
+      WHERE NOT EXISTS(SELECT 1 FROM shifts WHERE plan=s.id)
+      AND NOT EXISTS(SELECT 1 FROM outbox WHERE event='missed-'||s.id||'-'||s.user||'-'||s.day||'-'||s.start)`);
+    for (const p of plans) {
+      if (now < instant(p.day, p.start) + 30 * 60000) continue;
+      alertAdmin(
+        'missed',
+        p.name +
+          ' missed check-in for the ' +
+          p.kind +
+          ' shift on ' +
+          p.day +
+          ' at ' +
+          p.start +
+          ' (Arizona time).',
+        ['missed', p.id, p.user, p.day, p.start].join('-'),
+        now,
+      );
+    }
+  }
+  function tick(now = Date.now()) {
+    missed(now);
+    mail.flush(now);
+    for (const plan of all(`SELECT * FROM schedule s WHERE reminded=0
+      AND NOT EXISTS(SELECT 1 FROM shifts WHERE plan=s.id)`)) {
+      const until = instant(plan.day, plan.start) - now;
+      if (until > 15 * 60000) continue;
+      run('UPDATE schedule SET reminded=1 WHERE id=?', plan.id);
+      if (until > 0) notify(plan.user, 'Your ' + plan.kind + ' shift starts soon.');
+    }
+    for (const shift of all(`SELECT s.*,p.end FROM shifts s LEFT JOIN schedule p ON p.id=s.plan
+      WHERE s.exited IS NULL AND s.reminded=0`)) {
+      const end = instant(shift.day, shift.end || windows[shift.kind].end);
+      if (now < end) continue;
+      run('UPDATE shifts SET reminded=1 WHERE id=?', shift.id);
+      if (end > shift.entered) notify(shift.user, 'Your shift is ending. Remember to clock out when you finish.');
+    }
+  }
+  return { notify, subscribe, tick, missed, mail, alertAdmin, publicKey: keys.publicKey };
+}

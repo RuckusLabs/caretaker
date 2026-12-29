@@ -1,0 +1,11 @@
+.env
+.env.*
+!.env.example
+supabase/.temp/
+node_modules/
+.DS_Store
+data/
+*.sqlite*
+test-results/
+playwright-report/
+dist/

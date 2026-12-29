@@ -1,0 +1,527 @@
+import {
+  $,
+  esc,
+  icon,
+  brand,
+  cap,
+  kindIcon,
+  time,
+  shortDay,
+  dayLabel,
+  range,
+  duration,
+  ago,
+  when,
+  dateLine,
+  ui,
+  dialog,
+  modal,
+  toast,
+  api,
+  footer,
+  shiftTag,
+  empty,
+} from './common.js';
+import { admin, loadReport } from './admin.js';
+
+const main = $('main');
+const header = $('header');
+let code = new URLSearchParams(location.hash.slice(1)).get('invite') || '';
+if (code) history.replaceState(null, '', location.pathname);
+let last = '',
+  first = false,
+  choice = '',
+  busy = false,
+  revision = 0,
+  timer;
+const adminPath = location.pathname.split('/').at(-1).startsWith('admin');
+const registration =
+  'serviceWorker' in navigator ? navigator.serviceWorker.register('./sw.js').catch(() => null) : null;
+const digits = (name, label, secret = false) => `<label class="digits"><span class="sr">${label}</span>
+  <input type="${secret ? 'password' : 'text'}" aria-label="${label}" name="${name}" autocomplete="off" inputmode="numeric" maxlength="4" minlength="4" pattern="[0-9]{4}" required data-secret="${secret}">
+  ${[0, 1, 2, 3].map(() => '<span class="digit" aria-hidden="true"></span>').join('')}</label>`;
+
+function login() {
+  document.body.className = 'login';
+  const { setup, keyRequired } = ui.data;
+  const setupAdmin = adminPath && setup;
+  header.innerHTML =
+    brand +
+    `<a class="admin-link" href="${adminPath ? './' : './admin.html'}">${icon(adminPath ? 'arrow-left' : 'shield-check')}${adminPath ? 'Caregiver sign in' : setup ? 'Set up admin' : 'Admin sign in'}</a>`;
+  const title = adminPath
+    ? setup
+      ? 'Set up admin'
+      : 'Admin sign in'
+    : last
+      ? first
+        ? 'Create your PIN'
+        : 'Enter your PIN'
+      : 'Caregiver check-in';
+  document.title = title + ' · Caretaker';
+  const intro = adminPath
+    ? setup
+      ? 'Create your administrator account, then invite your caregivers.'
+      : 'Manage schedules, checklists and the care team.'
+    : last
+      ? first
+        ? 'Choose a four-digit PIN to use on future visits.'
+        : 'Sign in with your four-digit PIN for the number ending in ' + last + '.'
+      : 'Enter the last 4 digits of your phone number.';
+  main.innerHTML = `<div class="entry">
+    <div class="picture" role="img" aria-label="An orange tabby and a fluffy cat sitting at Elsie’s garden door"></div>
+    <section class="login-box">
+      ${dateLine()}<h1>${title}</h1><p class="intro">${esc(intro)}</p>
+      <form data-form="login">
+        ${
+          adminPath
+            ? `<label>Email address<input name="email" type="email" autocomplete="username" required></label>
+          <label>Password<input type="password" name="password" autocomplete="${setup ? 'new' : 'current'}-password" required ${setup ? 'minlength="12" placeholder="At least 12 characters"' : ''}></label>
+          ${setup && keyRequired ? '<label>Server setup key<input type="password" name="setupKey" required></label>' : ''}`
+            : last
+              ? `${first && !code ? '<label>Setup code<input name="code" placeholder="8 digits from your admin" inputmode="numeric" pattern="[0-9]{8}" maxlength="8" required></label>' : ''}
+          ${first ? '<strong>New PIN</strong>' : ''}${digits('pin', first ? 'New PIN' : 'PIN', true)}
+          ${first ? '<strong>Confirm PIN</strong>' + digits('confirm', 'Confirm PIN', true) : ''}`
+              : digits('last', 'Last 4 phone digits')
+        }
+        <div class="error" role="alert"></div>
+        <button class="primary wide">${setupAdmin ? 'Create admin account' : adminPath ? 'Sign in' : last ? (first ? 'Save PIN and sign in' : 'Sign in') : 'Continue'}${icon('arrow-right')}</button>
+      </form>
+      ${
+        adminPath
+          ? ''
+          : last
+            ? `<button class="text" data-action="back">${icon('arrow-left')} Use a different number</button>`
+            : `<div class="help">${icon('lock-keyhole')}<span><b>First time?</b> ${code ? 'Your invitation is ready. Create your PIN next.' : 'You’ll set up a PIN with your invitation.'}</span></div>`
+      }
+    </section></div>`;
+  if (last) main.querySelector('input')?.focus({ preventScroll: true });
+}
+document.addEventListener('input', (e) => {
+  if (!e.target.matches('.digits input')) return;
+  const input = e.target;
+  input.value = input.value.replace(/\D/g, '');
+  input.parentElement.querySelectorAll('.digit').forEach((box, i) => {
+    box.textContent = input.value[i] ? (input.dataset.secret === 'true' ? '•' : input.value[i]) : '';
+    box.classList.toggle('current', i === Math.min(input.value.length, 3));
+  });
+  if (input.name === 'pin' && first && input.value.length === 4) $('[name="confirm"]').focus();
+});
+Object.assign(ui.forms, {
+  async login(b) {
+    if (adminPath) await api('admin-login', b);
+    else if (!last) {
+      const result = await api('identify', b);
+      first = result.first;
+      last = b.last;
+      login();
+      return;
+    } else {
+      if (first && b.pin !== b.confirm) throw new Error('The PINs don’t match. Please try again.');
+      await api('login', { last, pin: b.pin, code: b.code || code });
+    }
+    last = code = '';
+    await refresh();
+  },
+  async stock(b) {
+    await ui.save('stock', b, 'Supply updated');
+  },
+  async grocery(b) {
+    await ui.save('grocery', b, 'Added to groceries');
+  },
+  async feedback(b) {
+    await ui.save('feedback', b, b.category === 'normal' ? 'Feedback saved' : 'Admin alert queued');
+  },
+  async finish(b) {
+    const result = await api('clock-out', { shift: ui.data.active.id, notes: b.notes.trim(), urgent: !!b.urgent });
+    dialog.close();
+    await api('logout', {});
+    clearInterval(timer);
+    ui.data = null;
+    header.innerHTML = brand;
+    main.innerHTML = `<section class="card summary"><div class="circle">${icon('check')}</div><h1>Shift complete</h1>
+      <p>${cap(result.kind)} shift · ${time(result.entered)} – ${time(result.exited)}</p>
+      <h2>${duration(result.exited - result.entered)}</h2><a href="./" class="primary">Done</a></section>`;
+    setTimeout(() => location.replace('./'), 30000);
+  },
+});
+
+function nav() {
+  const d = ui.data;
+  const tabs = d.user.admin
+    ? [
+        ['calendar', 'Calendar'],
+        ['team', 'Caregivers'],
+        ['lists', 'Checklists'],
+        ['house', 'Household'],
+        ['report', 'Hours & pay'],
+      ]
+    : [
+        ['shift', 'My shift'],
+        ['schedule', 'Schedule'],
+        ['house', 'Household'],
+      ];
+  if (!tabs.some((t) => t[0] === ui.tab)) ui.tab = tabs[0][0];
+  document.title = tabs.find((t) => t[0] === ui.tab)[1] + ' · Caretaker';
+  header.innerHTML =
+    brand +
+    `<nav>${tabs.map(([id, title]) => `<button class="${ui.tab === id ? 'selected' : ''}" data-action="tab" data-value="${id}" ${ui.tab === id ? 'aria-current="page"' : ''}>${title}</button>`).join('')}</nav>
+    <div class="row account"><button data-action="notifications" class="round secondary ${d.messages.some((m) => !m.seen) ? 'unread' : ''}" aria-label="Notifications">${icon('bell')}</button>
+    <button class="secondary" data-action="logout" aria-label="Sign out">${icon('log-out')}<span>Sign out</span></button></div>`;
+}
+
+function overview() {
+  const d = ui.data;
+  return `<section class="card overview"><div class="between row"><h2>Household</h2>${ui.tab !== 'house' ? `<button class="text" data-action="tab" data-value="house">View all ${icon('arrow-up-right')}</button>` : ''}</div>
+    <div class="pair">${Object.entries({ bath: 'Last bath', litter: 'Cat litter out' })
+      .map(([key, title]) => {
+        const log = d.latest[key];
+        return `<div><span class="circle">${icon(key === 'bath' ? 'bath' : 'cat')}</span><p>${title}</p>
+        <strong>${log ? when(log.done) : 'No record'}</strong>${log ? `<small>${esc(log.name)} · ${time(log.done)}</small>` : ''}</div>`;
+      })
+      .join('')}</div>
+    <h3>Supply levels</h3>
+    ${d.supplies
+      .map((item) => {
+        const record = d.stock.find((r) => r.item === item);
+        return `<button class="stock-row" data-action="stock" data-value="${item}"><span>${item}
+        ${record ? `<small>${when(record.updated)} · ${esc(record.name)}</small>` : ''}
+        ${record?.note ? `<small class="note">${esc(record.note)}</small>` : ''}</span>
+        <span class="tag ${record?.level || ''}">${record?.level || 'Update'}</span>${icon('chevron-right')}</button>`;
+      })
+      .join('')}
+    ${d.user.admin ? '' : '<button class="secondary wide" data-action="feedback" data-value="supply">Request supplies</button>'}</section>`;
+}
+function groceries() {
+  const items = ui.data.groceries;
+  return `<section class="card"><div class="row between"><h2>Grocery list</h2>${icon('shopping-basket')}</div>
+    <form data-form="grocery" class="row grocery-add"><input placeholder="Add an item" name="title" aria-label="Grocery item" maxlength="80" required>
+      <button class="primary">${icon('plus')} Add</button></form>
+    ${
+      items
+        .map(
+          (
+            i,
+          ) => `<button data-id="${i.id}" data-action="bought" class="task ${i.bought ? 'done' : ''}"><span class="box">${i.bought ? icon('check') : ''}</span>
+      <span>${esc(i.title)}</span><small>${i.bought ? 'Bought ' : 'Added '}${when(i.bought || i.added)}</small></button>`,
+        )
+        .join('') || empty('Your shared grocery list is empty.')
+    }
+    ${items.some((i) => i.bought) ? '<small>Purchased items stay here for seven days.</small>' : ''}</section>`;
+}
+function household() {
+  return `<div class="page-title">${dateLine()}<h1>Household</h1></div><div class="columns equal">${overview()}${groceries()}</div>`;
+}
+
+function plans(list) {
+  return (
+    list
+      .map(
+        (p) => `<div class="plan-row"><div><strong>${shortDay(p.day)}</strong><small>${range(p)}</small></div>
+    ${shiftTag(p.kind)}${p.entered ? `<small>${p.exited ? 'Complete' : 'In progress'}</small>` : ''}</div>`,
+      )
+      .join('') || empty('No shifts scheduled.')
+  );
+}
+function schedule() {
+  return `<div class="page-title">${dateLine()}<h1>My schedule</h1></div><div class="columns equal">
+    <section class="card"><h2>Upcoming shifts</h2>${plans(ui.data.schedule.filter((p) => !p.exited))}</section>
+    <section class="card"><h2>Recent shifts</h2>${
+      ui.data.history
+        .map(
+          (s) => `<div class="plan-row"><div><strong>${shortDay(s.day)}</strong>
+        <small>${time(s.entered)} – ${time(s.exited)}</small></div>${shiftTag(s.kind)}<b>${duration(s.exited - s.entered)}</b></div>`,
+        )
+        .join('') || empty('No shifts completed yet.')
+    }</section></div>`;
+}
+function ready() {
+  const d = ui.data,
+    due = d.schedule.filter((p) => p.day === d.day && !p.entered);
+  const next = due.find((p) => d.time < p.end) || due[0];
+  if (!choice) choice = next?.kind || (d.time < '14:30' ? 'morning' : 'evening');
+  return `<div class="card ready"><div class="banner"></div><div class="inset">
+    <h2>Choose your shift</h2><div class="split shifts">
+      ${Object.entries(d.windows)
+        .map(([key, window]) => {
+          const booked = due.find((p) => p.kind === key);
+          return `<button type="button" data-action="choose" data-value="${key}" aria-pressed="${choice === key}">
+          <span class="row">${kindIcon(key)}${cap(key)}</span><small>${range(booked || window)}</small>
+          ${booked ? '<small>Scheduled</small>' : ''}</button>`;
+        })
+        .join('')}</div>
+    <button class="primary wide" data-action="start">${icon('clock-3')} Clock in</button>
+    </div></div><div class="card"><h2>Next shifts</h2>${plans(d.schedule.filter((p) => !p.entered).slice(0, 3))}</div>`;
+}
+
+function active(s) {
+  const tasks = s.tasks.filter((t) => !t.activity);
+  const done = tasks.filter((t) => t.done).length;
+  const task = (
+    t,
+  ) => `<button class="task ${t.done ? 'done' : ''}" role="checkbox" aria-checked="${!!t.done}" data-action="check" data-id="${t.id}">
+    <span class="box">${t.done ? icon('check') : ''}</span><span>${esc(t.title)}</span>
+    <small>${t.done ? time(t.done) : ''}</small></button>`;
+  return `<section class="card work"><div class="row between"><div><div class="row">${kindIcon(s.kind)}<h2>${cap(s.kind)} shift</h2></div>
+    <small>Clocked in at ${time(s.entered)}</small></div><strong id="elapsed"></strong></div>
+    <div class="row between"><h3>Checklist</h3><span>${done} of ${tasks.length}</span></div>
+    <progress value="${done}" max="${tasks.length}"></progress>
+    ${tasks.map(task).join('')}
+    <h3>As needed</h3><p>Checking these updates the household for everyone.</p>
+    ${s.tasks
+      .filter((t) => t.activity)
+      .map(task)
+      .join('')}
+    <button class="primary wide" data-action="finish">${icon('log-out')} Clock out</button></section>`;
+}
+function shift() {
+  const d = ui.data;
+  return `<div class="page-title row between"><div>${dateLine()}<h1>Hello, ${esc(d.user.name.split(' ')[0])}</h1></div>
+      <button class="secondary" data-action="feedback">${icon('clipboard-list')} Send feedback</button></div>
+    <div class="columns"><div class="stack">${d.active ? active(d.active) : ready()}</div>${overview()}</div>`;
+}
+function tick() {
+  if ($('#elapsed') && ui.data.active) {
+    const seconds = Math.max(0, Math.floor((Date.now() - ui.data.active.entered) / 1000));
+    $('#elapsed').textContent = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
+      .map((n) => String(n).padStart(2, '0'))
+      .join(':');
+  }
+  document.querySelectorAll('[data-since]').forEach((el) => (el.textContent = ago(Number(el.dataset.since))));
+}
+function draw() {
+  clearInterval(timer);
+  if (!ui.data.user) return login();
+  document.body.className = 'signed';
+  nav();
+  main.innerHTML =
+    ui.tab === 'house' ? household() : ui.data.user.admin ? admin() : ui.tab === 'schedule' ? schedule() : shift();
+  if (ui.tab === 'report') loadReport();
+  tick();
+  timer = setInterval(tick, 1000);
+}
+async function refresh(quiet = false) {
+  const id = ++revision;
+  const data = await api('state' + (ui.month ? '?month=' + ui.month : ''));
+  if (id !== revision) return;
+  if (ui.data?.user && ui.data.user.id !== data.user?.id) return location.reload();
+  if (ui.data?.day !== data.day) choice = '';
+  if (quiet && (busy || dialog.open || document.activeElement?.matches('input,textarea,select'))) return;
+  if (quiet && JSON.stringify({ ...data, now: 0, time: 0 }) === JSON.stringify({ ...ui.data, now: 0, time: 0 }))
+    return;
+  ui.data = data;
+  ui.day ||= data.day;
+  ui.month ||= data.day?.slice(0, 7);
+  draw();
+  if (data.user?.admin && (location.hash === '#alerts' || /^#notice=\d+$/.test(location.hash))) {
+    const id = Number(location.hash.split('=')[1]);
+    history.replaceState(null, '', location.pathname);
+    if (id) await ui.actions.notice({ id });
+    else await ui.actions.notifications();
+  }
+}
+ui.redraw = draw;
+ui.refresh = refresh;
+ui.save = async (path, b, message) => {
+  const result = await api(path, b);
+  dialog.close();
+  await refresh();
+  if (message) toast(message);
+  return result;
+};
+
+Object.assign(ui.actions, {
+  close: () => dialog.close(),
+  back() {
+    last = '';
+    first = false;
+    login();
+  },
+  async logout() {
+    await api('logout', {});
+    location.replace(ui.data.user.admin ? './admin.html' : './');
+  },
+  tab({ value }) {
+    ui.tab = value;
+    draw();
+    window.scrollTo(0, 0);
+  },
+  choose({ value }) {
+    choice = value;
+    draw();
+  },
+  start() {
+    return ui.save('clock-in', { kind: choice }, 'Clocked in');
+  },
+  check({ id }) {
+    const s = ui.data.active;
+    const t = s.tasks.find((t) => t.id === Number(id));
+    return ui.save('task', { shift: s.id, id: t.id, done: !t.done });
+  },
+  feedback({ value }) {
+    modal(
+      'Message the admin',
+      `<form data-form="feedback">
+      <label>Type<select name="category">
+        <option value="normal">Feedback</option><option value="urgent">Urgent feedback</option>
+        <option value="supply" ${value === 'supply' ? 'selected' : ''}>Supply request</option></select></label>
+      <label>Message<textarea name="message" maxlength="2000" rows="4" required></textarea></label>
+      <small>Urgent feedback and supply requests alert the admin now. If unopened after 15 minutes, we’ll also send an email.</small>
+      ${footer('Send to admin')}</form>`,
+    );
+  },
+  finish() {
+    const count = ui.data.active.tasks.filter((t) => !t.activity && !t.done).length;
+    modal(
+      'Clock out?',
+      `<form data-form="finish"><p>${count ? count + ' unfinished task' + (count === 1 ? '' : 's') + ' will stay unchecked. ' : ''}Your checklist will be saved and you’ll be signed out.</p>
+      <label>Shift notes (optional)<textarea maxlength="3000" name="notes" rows="4" placeholder="Anything your admin should know?"></textarea></label>
+      <label class="row"><input type="checkbox" name="urgent">Urgent feedback · Alert the admin</label>${footer('Clock out')}</form>`,
+    );
+  },
+  stock({ value }) {
+    const record = ui.data.stock.find((r) => r.item === value);
+    modal(
+      value,
+      `<form data-form="stock"><input type="hidden" name="item" value="${value}">
+      <label>Stock level<select name="level" required><option value="">Choose a level</option>
+      ${['Stocked', 'Low', 'Out'].map((l) => `<option ${record?.level === l ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      <label>Quantity or notes (optional)<input maxlength="140" name="note" placeholder="e.g. 2 packs left" value="${esc(record?.note)}"></label>
+      ${ui.data.user.admin ? '' : '<small>Marking a supply Low or Out alerts the admin.</small>'}
+      ${record ? `<p>Last updated by ${esc(record.name)} ${when(record.updated)}</p>` : ''}${footer('Update stock')}</form>`,
+    );
+  },
+  bought({ id }) {
+    const item = ui.data.groceries.find((i) => i.id === Number(id));
+    return ui.save('grocery', { id: item.id, bought: !item.bought });
+  },
+  async notifications() {
+    const reg = await registration;
+    const sub = await reg?.pushManager?.getSubscription();
+    const enabled = sub && ui.data.devices.includes(sub.endpoint);
+    const supported = reg?.pushManager && 'Notification' in window;
+    const alerts = ui.data.messages;
+    modal(
+      'Notifications',
+      `<p>${ui.data.user.admin ? 'Open each alert to review it. Missed check-ins, urgent feedback and supply requests trigger an email if unopened after 15 minutes.' : 'Get schedule changes, a reminder 15 minutes before your shift and a clock-out reminder.'} Enable only on a personal device. Alerts stay on after sign-out.</p>
+      ${
+        supported
+          ? `<button class="wide secondary" data-action="push" data-value="${enabled ? 'off' : 'on'}">${icon(enabled ? 'bell-off' : 'bell-ring')}${enabled ? 'Turn off on this device' : 'Enable notifications'}</button>`
+          : '<p>On iPhone or iPad, add Caretaker to your Home Screen and open it there. Other devices need a browser that supports web push.</p>'
+      }
+      <h3>Recent updates</h3>${
+        alerts
+          .map((a) => {
+            if (!ui.data.user.admin)
+              return `<div class="alert">${esc(a.body)}<small>${when(a.created)}</small></div>`;
+            const title =
+              { urgent: 'Urgent feedback', missed: 'Missed check-in', supply: 'Supply request' }[a.kind] ||
+              'Feedback';
+            const status = a.sent
+              ? 'Email sent'
+              : a.seen
+                ? 'Opened'
+                : !a.mail
+                  ? 'Unread'
+                  : a.attempts
+                    ? 'Email pending'
+                    : 'Email at ' + time(a.created + 900000);
+            return `<button class="alert between" data-action="notice" data-id="${a.id}"><span>${!a.seen ? '● ' : ''}${title}<small>${when(a.created)} · ${status}</small></span>${icon('chevron-right')}</button>`;
+          })
+          .join('') || empty('You’re all caught up.')
+      }`,
+    );
+    if (!ui.data.user.admin) {
+      await api('seen', {});
+      alerts.forEach((a) => (a.seen = 1));
+      $('.unread')?.classList.remove('unread');
+    }
+  },
+  async notice({ id }) {
+    const item = await api('seen', { id: Number(id) });
+    const record = ui.data.messages.find((a) => a.id === item.id);
+    if (record) record.seen = 1;
+    if (ui.data.messages.every((a) => a.seen)) $('.unread')?.classList.remove('unread');
+    modal(
+      'Notification',
+      `<p class="note">${esc(item.body)}</p><small>${when(item.created)} · Opened</small>
+       <button class="secondary wide" data-action="notifications">${icon('arrow-left')} All notifications</button>`,
+    );
+  },
+  async push({ value }) {
+    const on = value === 'on';
+    if (on && (await Notification.requestPermission()) !== 'granted')
+      throw new Error('Allow notifications in your browser or device settings, then try again.');
+    const reg = await navigator.serviceWorker.ready;
+    const current = await reg.pushManager.getSubscription();
+    if (on) {
+      const sub =
+        current ||
+        (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: ui.data.pushKey }));
+      await ui.save('subscribe', sub.toJSON(), 'Notifications enabled');
+    } else if (current) {
+      await api('subscribe', { endpoint: current.endpoint, disable: true });
+      await current.unsubscribe();
+      dialog.close();
+      await refresh();
+      toast('Notifications turned off');
+    }
+  },
+});
+async function handle(button, action) {
+  if (busy) return;
+  busy = true;
+  revision++;
+  const error = dialog.open ? $('dialog .error') : $('main .error');
+  if (error) error.textContent = '';
+  if (button) button.disabled = true;
+  try {
+    await action();
+  } catch (err) {
+    const message =
+      err.message === 'Failed to fetch'
+        ? 'Connection lost. Reconnect and refresh to check what was saved.'
+        : err.message;
+    if (error?.isConnected && (dialog.open || !dialog.contains(error))) error.textContent = message;
+    else toast(message);
+  } finally {
+    busy = false;
+    if (button) button.disabled = false;
+  }
+}
+document.addEventListener('click', (e) => {
+  const target = e.target.closest('[data-action]');
+  if (target) handle(target, () => ui.actions[target.dataset.action](target.dataset));
+});
+document.addEventListener('submit', (e) => {
+  e.preventDefault();
+  const form = e.target;
+  const data = Object.fromEntries(new FormData(form));
+  handle(e.submitter, () => ui.forms[form.dataset.form](data));
+});
+function poll() {
+  if (
+    document.hidden ||
+    !ui.data?.user ||
+    busy ||
+    dialog.open ||
+    ui.tab === 'lists' ||
+    ui.tab === 'report' ||
+    $('input[name="title"]')?.value
+  )
+    return;
+  refresh(true).catch(() => toast('Couldn’t refresh. Check your connection.'));
+}
+setInterval(poll, 30000);
+document.addEventListener('visibilitychange', poll);
+navigator.serviceWorker?.addEventListener('message', (e) => {
+  if (!Number.isSafeInteger(e.data?.notice)) return;
+  if (ui.data?.user?.admin) handle(null, () => ui.actions.notice({ id: e.data.notice }));
+  else location.assign('./admin.html#notice=' + e.data.notice);
+});
+window.addEventListener('pageshow', (e) => {
+  if (e.persisted) location.reload();
+});
+refresh().catch(() => {
+  main.innerHTML =
+    '<section class="card"><h2>Can’t reach Caretaker</h2><p>Check your connection and try again.</p><a href="" class="primary">Reload</a></section>';
+});

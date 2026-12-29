@@ -1,0 +1,56 @@
+import { readFileSync } from 'node:fs';
+export const files = new Map();
+function asset(name, path) {
+  files.set('/' + name, readFileSync(new URL('../' + path, import.meta.url)));
+}
+for (const name of [
+  'index.html',
+  'app.js',
+  'admin.js',
+  'common.js',
+  'style.css',
+  'sw.js',
+  'manifest.webmanifest',
+  'elsie.webp',
+  'share.jpg',
+  'mark.svg',
+  'icon-192.png',
+  'icon-512.png',
+])
+  asset(name, 'public/' + name);
+for (const font of ['fraunces', 'dm-sans'])
+  asset(
+    font + '.woff2',
+    'node_modules/@fontsource-variable/' + font + '/files/' + font + '-latin-wght-normal.woff2',
+  );
+const icons = JSON.parse(readFileSync(new URL('../node_modules/lucide-static/icon-nodes.json', import.meta.url)));
+const svg = (names) =>
+  '<svg xmlns="http://www.w3.org/2000/svg">' +
+  names
+    .map((name) => {
+      const nodes = icons[name];
+      if (!nodes) throw new Error('Icon missing ' + name);
+      const paths = nodes
+        .map(
+          ([tag, attrs]) =>
+            '<' +
+            tag +
+            ' ' +
+            Object.entries(attrs)
+              .map(([key, value]) => key + '="' + value + '"')
+              .join(' ') +
+            '/>',
+        )
+        .join('');
+      return '<symbol viewBox="0 0 24 24" id="' + name + '">' + paths + '</symbol>';
+    })
+    .join('') +
+  '</svg>';
+files.set(
+  '/icons.svg',
+  svg(
+    'arrow-right arrow-left arrow-up-right check chevron-left chevron-right chevron-down sun sunrise moon clock-3 bell bell-ring bell-off calendar-days calendar-plus list-checks log-out home heart lock-keyhole shield-check user-round users-round plus x bath cat shopping-basket shopping-cart pencil settings trash-2 package circle-check copy key-round clipboard-list house heart-handshake timer play square-check-big inbox archive refresh-cw circle-help circle-alert smartphone milk hand index-finger'
+      .split(' ')
+      .filter((n) => icons[n]),
+  ),
+);
