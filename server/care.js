@@ -1,29 +1,42 @@
 import { check, field } from './auth.js';
-import { optional, phoenix, supplies, templates, windows } from './store.js';
+import { instant, optional, phoenix, supplies, templates, windows } from './store.js';
 
-function date(value) {
-  check(
-    typeof value === 'string' &&
-      /^20\d\d-\d\d-\d\d$/.test(value) &&
-      Number.isFinite(Date.parse(value)) &&
-      new Date(value).toISOString().startsWith(value),
-    'Choose a valid date.',
-  );
-  return value;
-}
-function kind(value) {
-  check(Object.hasOwn(windows, value), 'Choose morning or evening.');
-  return value;
-}
+import { date, days, kind, offset, weekday, savePlan, ensureSchedule } from './schedule.js';
 
 export function care(store, alerts) {
   const { one, all, run, transaction } = store;
+  const routines = () => JSON.parse(one("SELECT value FROM settings WHERE key='routines'").value);
   const tasks = (id) => all('SELECT * FROM tasks WHERE shift=? ORDER BY id', id);
-  const open = (id) => one('SELECT id,day,entered,kind,plan FROM shifts WHERE user=? AND exited IS NULL', id);
+  // Show a same-day completion from another shift without assigning credit to the wrong caregiver.
+  function shiftTasks(shift) {
+    const start = instant(shift.day, '00:00');
+    const end = Math.min(start + 86400000, shift.exited ? shift.exited + 1 : Infinity);
+    return tasks(shift.id).map((t) => {
+      if (!t.scheduled || t.done) return t;
+      const covered = one(
+        `SELECT t.done,s.name FROM tasks t JOIN shifts s ON s.id=t.shift
+        WHERE t.activity=? AND t.done>=? AND t.done<? AND t.shift<>? ORDER BY t.done DESC LIMIT 1`,
+        t.activity,
+        start,
+        end,
+        shift.id,
+      );
+      return covered ? { ...t, covered } : t;
+    });
+  }
+  const open = (id) =>
+    one('SELECT id,day,entered,kind,plan,routine_seen FROM shifts WHERE user=? AND exited IS NULL', id);
   function state(user, query) {
     const now = Date.now(),
       { day, time } = phoenix(now);
+    const month = (user.admin && query.get('month')) || day.slice(0, 7);
+    const first = date(month + '-01');
+    const last = offset(offset(first, 31).slice(0, 7) + '-01', -1);
+    const from = offset(first, -weekday(first)),
+      to = offset(last, 6 - weekday(last));
+    ensureSchedule(store, day, to);
     const status = {
+      routines: routines(),
       now,
       day,
       time,
@@ -56,7 +69,7 @@ export function care(store, alerts) {
     };
     if (!user.admin) {
       const active = open(user.id);
-      status.active = active ? { ...active, tasks: tasks(active.id) } : null;
+      status.active = active ? { ...active, tasks: shiftTasks(active) } : null;
       status.schedule = all(
         `SELECT p.*,s.entered,s.exited FROM schedule p LEFT JOIN shifts s ON s.plan=p.id
         WHERE p.user=? AND p.day>=? ORDER BY p.day,p.start LIMIT 60`,
@@ -68,70 +81,30 @@ export function care(store, alerts) {
         user.id,
       );
     } else {
-      const month = query.get('month') || day.slice(0, 7);
-      date(month + '-01');
       status.templates = templates(store);
       status.people = all(`SELECT id,name,phone,rate,password IS NOT NULL AS enrolled,expires
         FROM users WHERE admin=0 AND archived=0 ORDER BY name`);
       status.schedule = all(
-        `SELECT s.*,u.name FROM schedule s JOIN users u ON u.id=s.user
-        WHERE substr(day,1,7)=? ORDER BY day,start`,
-        month,
+        `SELECT s.*,u.name,w.weekdays,w.until_day FROM schedule s JOIN users u ON u.id=s.user
+        LEFT JOIN weekly_series w ON w.id=s.series
+        WHERE s.day BETWEEN ? AND ? ORDER BY s.day,s.start`,
+        from,
+        to,
       );
-      status.shifts = all('SELECT * FROM shifts WHERE substr(day,1,7)=? ORDER BY entered', month).map((s) => ({
-        ...s,
-        tasks: tasks(s.id),
-      }));
+      status.shifts = all('SELECT * FROM shifts WHERE day BETWEEN ? AND ? ORDER BY entered', from, to).map(
+        (s) => ({
+          ...s,
+          tasks: shiftTasks(s),
+        }),
+      );
       status.open = all('SELECT id,name,day,kind,entered FROM shifts WHERE exited IS NULL');
     }
     return status;
   }
   function plan(b) {
-    const current = b.id && one('SELECT * FROM schedule WHERE id=?', b.id);
-    if (b.id) {
-      check(
-        current && !one('SELECT id FROM shifts WHERE plan=?', b.id),
-        'This shift is already started or removed.',
-        409,
-      );
-      if (b.remove) {
-        run('DELETE FROM schedule WHERE id=?', b.id);
-        alerts.notify(current.user, 'A shift on ' + current.day + ' was canceled.');
-        return { ok: true };
-      }
-    }
-    check(one('SELECT id FROM users WHERE id=? AND admin=0 AND archived=0', b.user ?? 0), 'Choose a caregiver.');
-    date(b.day);
-    kind(b.kind);
-    check(
-      [b.start, b.end].every((t) => typeof t === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(t)) &&
-        b.start < b.end,
-      'End time must follow start time on the same day.',
-    );
-    check(
-      !one(
-        `SELECT 1 FROM schedule WHERE user=? AND day=? AND id<>?
-      AND (kind=? OR (end>? AND start<?))`,
-        b.user,
-        b.day,
-        b.id || 0,
-        b.kind,
-        b.start,
-        b.end,
-      ),
-      'This caregiver has an overlapping shift or the same shift type that day.',
-      409,
-    );
-    const values = [b.user, b.day, b.kind, b.start, b.end];
-    if (current) {
-      run('UPDATE schedule SET user=?,day=?,kind=?,start=?,end=?,reminded=0 WHERE id=?', ...values, b.id);
-      if (current.user !== b.user) alerts.notify(current.user, 'A shift on ' + current.day + ' was reassigned.');
-    } else run('INSERT INTO schedule(user,day,kind,start,end) VALUES(?,?,?,?,?)', ...values);
-    alerts.notify(
-      b.user,
-      'Your ' + b.kind + ' shift on ' + b.day + ' was ' + (current ? 'updated.' : 'scheduled.'),
-    );
-    return { ok: true };
+    const { day, notices } = transaction(() => savePlan(store, b));
+    for (const [user, body] of notices) alerts.notify(user, body);
+    return { ok: true, day };
   }
   function clockIn(user, b) {
     const now = Date.now(),
@@ -156,11 +129,32 @@ export function care(store, alerts) {
       now,
     ).lastInsertRowid;
     for (const title of templates(store)[b.kind]) run('INSERT INTO tasks(shift,title) VALUES(?,?)', id, title);
+    const settings = routines();
     for (const [key, title] of Object.entries(optional))
-      run('INSERT INTO tasks(shift,title,activity) VALUES(?,?,?)', id, title, key);
+      run(
+        'INSERT INTO tasks(shift,title,activity,scheduled) VALUES(?,?,?,?)',
+        id,
+        title,
+        key,
+        Number(settings[key]?.includes(weekday(day)) || false),
+      );
     return { id };
   }
   function update(path, user, b) {
+    if (path === 'routines' && user.admin) {
+      const settings = { bath: days(b.bath, true), sheets: days(b.sheets, true) };
+      run("UPDATE settings SET value=? WHERE key='routines'", JSON.stringify(settings));
+      return settings;
+    }
+    if (path === 'routine-seen' && !user.admin) {
+      check(
+        run('UPDATE shifts SET routine_seen=1 WHERE id=? AND user=? AND exited IS NULL', b.shift ?? 0, user.id)
+          .changes,
+        'This shift is no longer active.',
+        409,
+      );
+      return { ok: true };
+    }
     if (path === 'subscribe') return alerts.subscribe(user.id, b);
     if (path === 'seen') {
       if (!user.admin) run('UPDATE messages SET seen=1 WHERE user=?', user.id);
@@ -231,6 +225,7 @@ export function care(store, alerts) {
       );
       run('UPDATE templates SET items=? WHERE kind=?', JSON.stringify(b.items.map((t) => field(t, 120))), b.kind);
     } else if (path === 'clock-in' && !user.admin) {
+      ensureSchedule(store, phoenix(Date.now()).day);
       alerts.missed();
       return transaction(() => clockIn(user, b));
     } else if (['task', 'clock-out'].includes(path) && (!user.admin || path === 'clock-out')) {
@@ -271,7 +266,7 @@ export function care(store, alerts) {
       WHERE s.day BETWEEN ? AND ? AND s.exited IS NOT NULL ORDER BY s.entered`,
       start,
       end,
-    ).map((s) => ({ ...s, tasks: tasks(s.id), hours: Math.floor((s.exited - s.entered + 1799999) / 3600000) }));
+    ).map((s) => ({ ...s, tasks: shiftTasks(s), hours: Math.floor((s.exited - s.entered + 1799999) / 3600000) }));
   }
   return { state, update, report };
 }

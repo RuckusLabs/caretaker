@@ -49,7 +49,7 @@ const svg = (names) =>
 files.set(
   '/icons.svg',
   svg(
-    'arrow-right arrow-left arrow-up-right check chevron-left chevron-right chevron-down sun sunrise moon clock-3 bell bell-ring bell-off calendar-days calendar-plus list-checks log-out home heart lock-keyhole shield-check user-round users-round plus x bath cat shopping-basket shopping-cart pencil settings trash-2 package circle-check copy key-round clipboard-list house heart-handshake timer play square-check-big inbox archive refresh-cw circle-help circle-alert smartphone milk hand index-finger'
+    'arrow-right arrow-left arrow-up-right check chevron-left chevron-right chevron-down sun sunrise moon repeat bed-double clock-3 bell bell-ring bell-off calendar-days calendar-plus list-checks log-out home heart lock-keyhole shield-check user-round users-round plus x bath cat shopping-basket shopping-cart pencil settings trash-2 package circle-check copy key-round clipboard-list house heart-handshake timer play square-check-big inbox archive refresh-cw circle-help circle-alert smartphone milk hand index-finger'
       .split(' ')
       .filter((n) => icons[n]),
   ),

@@ -20,6 +20,7 @@ import {
   api,
   footer,
   shiftTag,
+  requiredTask,
   empty,
 } from './common.js';
 import { admin, loadReport } from './admin.js';
@@ -179,6 +180,8 @@ function overview() {
         <strong>${log ? when(log.done) : 'No record'}</strong>${log ? `<small>${esc(log.name)} · ${time(log.done)}</small>` : ''}</div>`;
       })
       .join('')}</div>
+    <div class="last-sheets row">${icon('bed-double')}<span>Sheets changed</span>
+    <b>${d.latest.sheets ? when(d.latest.sheets.done) : 'No record'}</b></div>
     <h3>Supply levels</h3>
     ${d.supplies
       .map((item) => {
@@ -216,7 +219,9 @@ function plans(list) {
   return (
     list
       .map(
-        (p) => `<div class="plan-row"><div><strong>${shortDay(p.day)}</strong><small>${range(p)}</small></div>
+        (
+          p,
+        ) => `<div class="plan-row"><div><strong>${shortDay(p.day)}</strong><small>${range(p)}${p.series ? ' · Weekly' : ''}</small></div>
     ${shiftTag(p.kind)}${p.entered ? `<small>${p.exited ? 'Complete' : 'In progress'}</small>` : ''}</div>`,
       )
       .join('') || empty('No shifts scheduled.')
@@ -253,14 +258,46 @@ function ready() {
     </div></div><div class="card"><h2>Next shifts</h2>${plans(d.schedule.filter((p) => !p.entered).slice(0, 3))}</div>`;
 }
 
+let shownShift;
+function routinePrompt(s) {
+  if (!s || s.day !== ui.data.day || s.routine_seen || shownShift === s.id || dialog.open) return;
+  const due = s.tasks.filter((t) => t.scheduled && !t.done && !t.covered);
+  if (!due.length) return;
+  shownShift = s.id;
+  modal(
+    'Today’s care reminders',
+    `<p>${dayLabel(s.day)}</p>
+    ${due
+      .map(
+        (
+          t,
+        ) => `<div class="reminder row"><span class="circle">${icon(t.activity === 'bath' ? 'bath' : 'bed-double')}</span>
+      <strong>${esc(t.title)}</strong></div>`,
+      )
+      .join('')}
+    <p>Check off each task after you finish it. Everyone will see when it was done.</p>
+    <button class="primary wide" data-action="close">View checklist ${icon('arrow-right')}</button>`,
+  );
+  dialog.addEventListener(
+    'close',
+    () => {
+      s.routine_seen = 1;
+      api('routine-seen', { shift: s.id }).catch(() => {
+        shownShift = null;
+      });
+    },
+    { once: true },
+  );
+}
 function active(s) {
-  const tasks = s.tasks.filter((t) => !t.activity);
-  const done = tasks.filter((t) => t.done).length;
-  const task = (
-    t,
-  ) => `<button class="task ${t.done ? 'done' : ''}" role="checkbox" aria-checked="${!!t.done}" data-action="check" data-id="${t.id}">
+  const tasks = s.tasks.filter(requiredTask).sort((a, b) => (b.scheduled || 0) - (a.scheduled || 0));
+  const done = tasks.filter((t) => t.done || t.covered).length;
+  const task = (t) =>
+    t.covered
+      ? `<div class="task done"><span class="box">${icon('check')}</span><span>${esc(t.title)}<small>Logged by ${esc(t.covered.name)}</small></span><small>${time(t.covered.done)}</small></div>`
+      : `<button class="task ${t.done ? 'done' : ''}" role="checkbox" aria-checked="${!!t.done}" data-action="check" data-id="${t.id}">
     <span class="box">${t.done ? icon('check') : ''}</span><span>${esc(t.title)}</span>
-    <small>${t.done ? time(t.done) : ''}</small></button>`;
+    <small>${t.done ? time(t.done) : t.scheduled ? 'Due today' : ''}</small></button>`;
   return `<section class="card work"><div class="row between"><div><div class="row">${kindIcon(s.kind)}<h2>${cap(s.kind)} shift</h2></div>
     <small>Clocked in at ${time(s.entered)}</small></div><strong id="elapsed"></strong></div>
     <div class="row between"><h3>Checklist</h3><span>${done} of ${tasks.length}</span></div>
@@ -268,7 +305,7 @@ function active(s) {
     ${tasks.map(task).join('')}
     <h3>As needed</h3><p>Checking these updates the household for everyone.</p>
     ${s.tasks
-      .filter((t) => t.activity)
+      .filter((t) => !requiredTask(t))
       .map(task)
       .join('')}
     <button class="primary wide" data-action="finish">${icon('log-out')} Clock out</button></section>`;
@@ -296,6 +333,7 @@ function draw() {
   main.innerHTML =
     ui.tab === 'house' ? household() : ui.data.user.admin ? admin() : ui.tab === 'schedule' ? schedule() : shift();
   if (ui.tab === 'report') loadReport();
+  if (ui.tab === 'shift') routinePrompt(ui.data.active);
   tick();
   timer = setInterval(tick, 1000);
 }
@@ -370,7 +408,7 @@ Object.assign(ui.actions, {
     );
   },
   finish() {
-    const count = ui.data.active.tasks.filter((t) => !t.activity && !t.done).length;
+    const count = ui.data.active.tasks.filter((t) => requiredTask(t) && !t.done && !t.covered).length;
     modal(
       'Clock out?',
       `<form data-form="finish"><p>${count ? count + ' unfinished task' + (count === 1 ? '' : 's') + ' will stay unchecked. ' : ''}Your checklist will be saved and you’ll be signed out.</p>
@@ -402,7 +440,7 @@ Object.assign(ui.actions, {
     const alerts = ui.data.messages;
     modal(
       'Notifications',
-      `<p>${ui.data.user.admin ? 'Open each alert to review it. Missed check-ins, urgent feedback and supply requests trigger an email if unopened after 15 minutes.' : 'Get schedule changes, a reminder 15 minutes before your shift and a clock-out reminder.'} Enable only on a personal device. Alerts stay on after sign-out.</p>
+      `<p>${ui.data.user.admin ? 'Open each alert to review it. Missed check-ins, urgent feedback and supply requests trigger an email if unopened after 15 minutes.' : 'Get schedule changes and reminders 15 minutes before your shift, at the end, and 15 minutes later if you’re still clocked in.'} Enable only on a personal device. Alerts stay on after sign-out.</p>
       ${
         supported
           ? `<button class="wide secondary" data-action="push" data-value="${enabled ? 'off' : 'on'}">${icon(enabled ? 'bell-off' : 'bell-ring')}${enabled ? 'Turn off on this device' : 'Enable notifications'}</button>`

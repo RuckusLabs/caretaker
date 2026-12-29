@@ -81,12 +81,15 @@ export const footer = (
 export const shiftTag = (kind) => `<span class="tag ${kind}">${kindIcon(kind)}${cap(kind)}</span>`;
 export const empty = (text) => `<p class="empty">${esc(text)}</p>`;
 export const addDay = (day, n) => new Date(Date.parse(day) + n * 86400000).toISOString().slice(0, 10);
+export const requiredTask = (t) => !t.activity || t.scheduled;
 export function taskList(tasks) {
   return tasks
-    .map(
-      (t) =>
-        `<div class="task-line ${t.done ? 'finished' : ''}">${icon(t.done ? 'circle-check' : 'clock-3')}<span>${esc(t.title)}</span><small>${t.done ? time(t.done) : t.activity ? 'As needed' : '—'}</small></div>`,
-    )
+    .map((t) => {
+      const completed = t.done || t.covered?.done;
+      const label = completed ? time(completed) : t.scheduled ? 'Scheduled' : t.activity ? 'As needed' : '—';
+      return `<div class="task-line ${completed ? 'finished' : ''}">${icon(completed ? 'circle-check' : 'clock-3')}
+      <span>${esc(t.title)}${t.covered ? `<small>Logged by ${esc(t.covered.name)}</small>` : ''}</span><small>${label}</small></div>`;
+    })
     .join('');
 }
 export function ask(title, text, button, fn) {

@@ -1,7 +1,8 @@
 import { mailQueue } from './mail.js';
 import webpush from 'web-push';
 import { check, field } from './auth.js';
-import { instant, windows } from './store.js';
+import { ensureSchedule } from './schedule.js';
+import { instant, phoenix, windows } from './store.js';
 
 export function alerts(
   store,
@@ -72,9 +73,12 @@ export function alerts(
     return { ok: true };
   }
   function missed(now = Date.now()) {
-    const plans = all(`SELECT s.*,u.name FROM schedule s JOIN users u ON u.id=s.user
-      WHERE NOT EXISTS(SELECT 1 FROM shifts WHERE plan=s.id)
-      AND NOT EXISTS(SELECT 1 FROM outbox WHERE event='missed-'||s.id||'-'||s.user||'-'||s.day||'-'||s.start)`);
+    const plans = all(
+      `SELECT s.*,u.name FROM schedule s JOIN users u ON u.id=s.user
+      WHERE s.day<=? AND NOT EXISTS(SELECT 1 FROM shifts WHERE plan=s.id)
+      AND NOT EXISTS(SELECT 1 FROM outbox WHERE event='missed-'||s.id||'-'||s.user||'-'||s.day||'-'||s.start)`,
+      phoenix(now).day,
+    );
     for (const p of plans) {
       if (now < instant(p.day, p.start) + 30 * 60000) continue;
       alertAdmin(
@@ -93,21 +97,39 @@ export function alerts(
     }
   }
   function tick(now = Date.now()) {
+    ensureSchedule(store, phoenix(now).day);
     missed(now);
     mail.flush(now);
-    for (const plan of all(`SELECT * FROM schedule s WHERE reminded=0
-      AND NOT EXISTS(SELECT 1 FROM shifts WHERE plan=s.id)`)) {
+    for (const plan of all(
+      `SELECT * FROM schedule s WHERE reminded=0 AND s.day<=?
+      AND NOT EXISTS(SELECT 1 FROM shifts WHERE plan=s.id)`,
+      phoenix(now + 900000).day,
+    )) {
       const until = instant(plan.day, plan.start) - now;
       if (until > 15 * 60000) continue;
       run('UPDATE schedule SET reminded=1 WHERE id=?', plan.id);
       if (until > 0) notify(plan.user, 'Your ' + plan.kind + ' shift starts soon.');
     }
     for (const shift of all(`SELECT s.*,p.end FROM shifts s LEFT JOIN schedule p ON p.id=s.plan
-      WHERE s.exited IS NULL AND s.reminded=0`)) {
+      WHERE s.exited IS NULL AND s.reminded<2`)) {
       const end = instant(shift.day, shift.end || windows[shift.kind].end);
-      if (now < end) continue;
-      run('UPDATE shifts SET reminded=1 WHERE id=?', shift.id);
-      if (end > shift.entered) notify(shift.user, 'Your shift is ending. Remember to clock out when you finish.');
+      const overdue = end + 15 * 60000;
+      // The persisted stage also prevents a delayed tick from sending two alerts together.
+      const stage = now >= overdue ? 2 : now >= end ? 1 : 0;
+      if (stage <= shift.reminded) continue;
+      const claimed = run(
+        'UPDATE shifts SET reminded=? WHERE id=? AND exited IS NULL AND reminded<?',
+        stage,
+        shift.id,
+        stage,
+      );
+      if (!claimed.changes || shift.entered >= (stage === 2 ? overdue : end)) continue;
+      notify(
+        shift.user,
+        stage === 2
+          ? 'You’re still clocked in 15 minutes past your shift. Please clock out if you’ve finished.'
+          : 'Your shift is ending. Remember to clock out when you finish.',
+      );
     }
   }
   return { notify, subscribe, tick, missed, mail, alertAdmin, publicKey: keys.publicKey };

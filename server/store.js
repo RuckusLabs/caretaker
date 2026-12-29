@@ -7,7 +7,7 @@ export const windows = {
   evening: { start: '16:00', end: '20:00' },
 };
 export const supplies = ['Gloves', 'Diapers', 'Wet wipes', 'Groceries'];
-export const optional = { bath: 'Give a bath', litter: 'Take out cat litter' };
+export const optional = { bath: 'Give a bath', sheets: 'Change bed sheets', litter: 'Take out cat litter' };
 const chores = ['Refill cat food and water', 'Wipe down surfaces', 'Check supplies and groceries'];
 const defaults = {
   morning: [
@@ -47,6 +47,14 @@ export function openStore(file) {
       key TEXT PRIMARY KEY, attempts INTEGER NOT NULL, expires INTEGER NOT NULL
     );
     CREATE TABLE IF NOT EXISTS templates (kind TEXT PRIMARY KEY, items TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS weekly_series (
+      id INTEGER PRIMARY KEY, user INTEGER NOT NULL REFERENCES users,
+      kind TEXT NOT NULL, start TEXT NOT NULL, end TEXT NOT NULL, weekdays TEXT NOT NULL,
+      first_day TEXT NOT NULL, until_day TEXT, generated_to TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS weekly_skips (
+      series INTEGER NOT NULL REFERENCES weekly_series, day TEXT NOT NULL, PRIMARY KEY(series,day)
+    );
     CREATE TABLE IF NOT EXISTS schedule (
       id INTEGER PRIMARY KEY AUTOINCREMENT, user INTEGER NOT NULL REFERENCES users, day TEXT NOT NULL,
       kind TEXT NOT NULL, start TEXT NOT NULL, end TEXT NOT NULL, reminded INTEGER DEFAULT 0,
@@ -85,6 +93,22 @@ export function openStore(file) {
       endpoint TEXT PRIMARY KEY, user INTEGER NOT NULL REFERENCES users, subscription TEXT NOT NULL
     );
   `);
+  // Additive migrations leave existing clock-ins and task snapshots intact.
+  function column(table, name, definition) {
+    if (
+      !db
+        .prepare('PRAGMA table_info(' + table + ')')
+        .all()
+        .some((c) => c.name === name)
+    )
+      db.exec('ALTER TABLE ' + table + ' ADD COLUMN ' + name + ' ' + definition);
+  }
+  column('schedule', 'series', 'INTEGER REFERENCES weekly_series');
+  column('tasks', 'scheduled', 'INTEGER NOT NULL DEFAULT 0');
+  column('shifts', 'routine_seen', 'INTEGER NOT NULL DEFAULT 0');
+  db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS occurrence ON schedule(series,day) WHERE series IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS schedule_day ON schedule(day);
+    CREATE INDEX IF NOT EXISTS activity_time ON tasks(activity,done) WHERE done IS NOT NULL;`);
   const store = {
     db,
     run: (sql, ...args) => db.prepare(sql).run(...args),
@@ -105,6 +129,11 @@ export function openStore(file) {
   for (const [kind, items] of Object.entries(defaults)) {
     store.run('INSERT OR IGNORE INTO templates VALUES (?,?)', kind, JSON.stringify(items));
   }
+  store.run(
+    'INSERT OR IGNORE INTO settings VALUES(?,?)',
+    'routines',
+    JSON.stringify({ bath: [0, 3], sheets: [1, 3] }),
+  );
   return store;
 }
 
