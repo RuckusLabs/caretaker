@@ -88,8 +88,10 @@ test('PostgreSQL runs private sign-in, schedules, task records, alerts, grocery 
     );
     assert.equal(groceries[0].bought, oldPurchase);
   }
-  await c('grocery', { id: items[1], bought: false });
+  assert.ok((await c('grocery', { title: '  BREAD ' })).restored);
+  assert.ok((await a('grocery', { title: 'bread' })).alreadyNeeded);
   const restored = (await a('state')).groceries[0];
+  assert.equal(restored.id, items[1]);
   assert.equal(restored.bought, null);
   assert.equal(restored.verified, oldPurchase);
   await a('grocery', { id: restored.id, bought: true });

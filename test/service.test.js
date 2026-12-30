@@ -544,6 +544,58 @@ test('Only the admin can delete their own notifications and deletion cancels onl
   );
 });
 
+test('Adding a past purchase reuses the same row and keeps its name, date and saved position', async (t) => {
+  const { client, store } = await setup(t);
+  const a = client(),
+    c = client();
+  await a('admin-login', admin);
+  await c('login', { ...first, ...(await a('person', person)) });
+  for (const title of ['Whole Milk', 'Tea', 'Milk']) await a('grocery', { title });
+  await c('grocery-order', { original: [3, 2, 1], order: [2, 1, 3] });
+  const list = async (who) => (await who('state')).groceries;
+  await c('grocery', { id: 1, bought: true });
+  const purchased = (await list(a)).at(-1);
+  const responses = await Promise.all([
+    a('grocery', { title: '  whole   MILK ' }),
+    c('grocery', { title: 'Whole milk' }),
+  ]);
+  assert.equal(responses.filter((r) => r.restored).length, 1);
+  assert.equal(responses.filter((r) => r.alreadyNeeded).length, 1);
+  const current = await list(c);
+  assert.deepEqual(
+    current.map((i) => i.id),
+    [2, 1, 3],
+  );
+  assert.deepEqual(current[1], { ...purchased, bought: null, verified: purchased.bought });
+  await c('grocery', { id: 1, bought: true });
+  await c('grocery', { title: 'Whole Milk 2%' });
+  assert.equal((await list(a)).at(-1).id, 1);
+  await a('remove-grocery', { id: 1 });
+  await c('grocery', { title: 'Whole milk' });
+  assert.deepEqual(
+    (await list(a)).map((i) => i.id),
+    [5, 4, 2, 3],
+  );
+  assert.equal(store.one('SELECT bought FROM groceries WHERE id=5').bought, null);
+});
+
+test('When older purchases have the same name, only the most recent one returns to To buy', async (t) => {
+  const { client, store } = await setup(t);
+  const a = client();
+  await a('admin-login', admin);
+  for (const date of [300, 100, 200]) {
+    store.run('INSERT INTO groceries(title,added,bought,"user") VALUES(?,?,?,1)', 'Café', date - 10, date);
+  }
+  await a('grocery', { title: 'CAFE\u0301' });
+  const rows = (await a('state')).groceries;
+  assert.equal(rows.length, 3);
+  assert.deepEqual(
+    rows.map((r) => r.bought),
+    [null, 200, 100],
+  );
+  assert.equal(rows[0].verified, 300);
+});
+
 test('Shared grocery order preserves purchases, additions and other people’s edits', async (t) => {
   const { client, store } = await setup(t);
   const a = client(),

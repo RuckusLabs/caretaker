@@ -1,4 +1,5 @@
 import { check, field } from './auth.js';
+import { priorPurchase } from '../public/grocery-match.js';
 import { checklist, instant, laundryLabels, optional, phoenix, supplies, templates, windows } from './domain.js';
 
 import { announcements } from './announcements.js';
@@ -182,6 +183,37 @@ export function care(store, alerts) {
     }
     return { id, locationEnabled };
   }
+  async function setGroceryBought(user, id, checked) {
+    check(typeof checked === 'boolean', 'Check the item status.');
+    const bought = checked ? Date.now() : null;
+    const result = await run(
+      `UPDATE groceries SET bought=CASE WHEN CAST(? AS BIGINT) IS NULL THEN NULL ELSE coalesce(bought,?) END,
+         verified=coalesce(bought,?,verified),"user"=?
+       WHERE id=? AND removed IS NULL`,
+      bought,
+      bought,
+      bought,
+      user.id,
+      id,
+    );
+    check(result.changes, 'This item was already removed.', 404);
+    return { ok: true };
+  }
+  async function addGrocery(user, title) {
+    return transaction(async () => {
+      // Check the current household list inside the write transaction. Another
+      // device may have bought or restored the item since this form was opened.
+      const items = await all('SELECT id,title,bought,verified FROM groceries WHERE removed IS NULL');
+      const existing = priorPurchase(items, title);
+      if (existing) {
+        if (existing.bought == null) return { ok: true, alreadyNeeded: true };
+        await setGroceryBought(user, existing.id, false);
+        return { ok: true, restored: true };
+      }
+      await run('INSERT INTO groceries(title,added,"user") VALUES(?,?,?)', title, Date.now(), user.id);
+      return { ok: true };
+    });
+  }
   async function reorderGroceries({ original, order }) {
     check(Array.isArray(original) && Array.isArray(order), 'Invalid grocery order.');
     const ids = new Set(order);
@@ -328,32 +360,8 @@ export function care(store, alerts) {
         404,
       );
     } else if (path === 'grocery') {
-      if (b.id) {
-        check(typeof b.bought === 'boolean', 'Check the item status.');
-        const bought = b.bought ? Date.now() : null;
-        check(
-          (
-            await run(
-              `UPDATE groceries SET bought=CASE WHEN CAST(? AS BIGINT) IS NULL THEN NULL ELSE coalesce(bought,?) END,
-            verified=coalesce(bought,?,verified),"user"=?
-            WHERE id=? AND removed IS NULL`,
-              bought,
-              bought,
-              bought,
-              user.id,
-              b.id,
-            )
-          ).changes,
-          'This item was already removed.',
-          404,
-        );
-      } else
-        await run(
-          'INSERT INTO groceries(title,added,"user") VALUES(?,?,?)',
-          field(b.title, 80),
-          Date.now(),
-          user.id,
-        );
+      if (b.id) return setGroceryBought(user, b.id, b.bought);
+      return addGrocery(user, field(b.title, 80));
     } else if (user.admin && path === 'plan') return plan(b);
     else if (user.admin && path === 'template') {
       kind(b.kind);

@@ -14,7 +14,8 @@ import {
   toast,
   content,
 } from './common.js';
-import { tr } from './language.js';
+import { spanish, tr } from './language.js';
+import { groceryKey, priorPurchase } from './grocery-match.js';
 
 const needed = () => ui.data.groceries.filter((item) => !item.bought);
 
@@ -30,7 +31,7 @@ function groceryRow(i) {
   return `<div class="grocery-row">
     <button type="button" data-id="${i.id}" data-action="bought" aria-pressed="${!!i.bought}" class="task ${i.bought ? 'done' : ''}">
       <span class="box">${i.bought ? icon('check') : ''}</span>
-      <span>${content(i.title)}</span><small>${status}</small>
+      <span class="grocery-title">${content(i.title)}</span><small>${status}</small>
     </button>${remove}</div>`;
 }
 
@@ -64,6 +65,22 @@ export function groceries() {
     )}</section>`;
 }
 
+// In Spanish the person may type the displayed translation. Prefer the saved
+// name, and only use a translated match when it identifies one distinct item.
+function translatedPurchase(title) {
+  if (!spanish()) return null;
+  const items = ui.data.groceries;
+  const key = groceryKey(title);
+  if (items.some((item) => groceryKey(item.title) === key)) return null;
+  const ids = new Set();
+  for (const node of document.querySelectorAll('.grocery-row .grocery-title')) {
+    if (groceryKey(node.textContent) === key) ids.add(Number(node.closest('[data-id]').dataset.id));
+  }
+  const aliases = items.filter((item) => ids.has(item.id));
+  if (new Set(aliases.map((item) => groceryKey(item.title))).size !== 1) return null;
+  return priorPurchase(items, aliases[0].title);
+}
+
 async function changeGrocery(path, data, message) {
   const draft = $('.grocery-add input').value;
   try {
@@ -81,7 +98,17 @@ async function changeGrocery(path, data, message) {
 
 Object.assign(ui.forms, {
   async grocery(b) {
-    await ui.save('grocery', b, tr('Added to groceries', 'Artículo agregado'));
+    const match = translatedPurchase(b.title);
+    const restored = tr('Back on the shopping list', 'De nuevo en la lista de compras');
+    const listed = tr('Already on the shopping list', 'Ya está en la lista de compras');
+    if (match) {
+      await ui.save('grocery', { id: match.id, bought: false }, match.bought ? restored : listed);
+      return;
+    }
+    const result = await ui.save('grocery', b);
+    toast(
+      result.restored ? restored : result.alreadyNeeded ? listed : tr('Added to groceries', 'Artículo agregado'),
+    );
   },
   async groceryOrder() {
     const list = $('.grocery-order');

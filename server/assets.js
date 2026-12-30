@@ -9,6 +9,7 @@ for (const name of [
   'admin.js',
   'common.js',
   'groceries.js',
+  'grocery-match.js',
   'language.js',
   'messages.js',
   'translate.js',

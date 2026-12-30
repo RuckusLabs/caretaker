@@ -28,6 +28,8 @@ Under **Household → Grocery list**, tap **Reorder** when at least two items ar
 
 New items go to the top of **To buy**. Checking one moves it to **Purchased** and shows **Last purchased** with the Arizona date. Purchases appear newest first and stay on the shared list until an admin deletes them. When you need an item again, uncheck it to return it to its saved position in **To buy** with its last purchase date. Checking it again updates the date.
 
+You can also type a purchased item's name and tap **Add**. Caretaker unchecks the existing entry and keeps its last purchase date and saved position. Capitalization and extra spaces don't matter. If the same name appears in **Purchased** more than once, the most recent purchase returns to **To buy**. If it's already back on the shopping list, adding it again leaves it there. In Spanish, you can also enter the displayed translation when it matches one saved name.
+
 Admins can tap the trash icon beside a needed or purchased item and confirm **Delete** to take it off the list for everyone. Other items keep their positions. If someone removes, checks off or reorders an item during a reorder, Caretaker checks for conflicts and refreshes the list.
 
 ## Daily review and location
