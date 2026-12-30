@@ -16,11 +16,24 @@ Caretaker runs one household on Arizona time. The web interface is a progressive
 
 Under **Household → Grocery list**, tap **Reorder** when at least two items are still needed. Drag the handles or use the up and down arrows, then tap **Save order**. Admins and caregivers share the order. Cancel leaves it unchanged.
 
-New items go to the top. Purchased items stay below the active list for seven days. Unchecking an item restores it to its saved position. If another person checks off or reorders items during an edit, Caretaker refreshes the list and asks you to try again.
+New items go to the top. Checking an item saves the server time and shows **Last verified** with the Arizona date for everyone. Purchased items stay below the active list for seven days. Unchecking restores the item to its saved position and keeps its verification date. Checking it again updates the date. For older entries, Caretaker uses a saved purchase time when available.
+
+Admins can tap the trash icon beside a needed or purchased item and confirm **Remove** to take it off the list for everyone. Other items keep their positions. If someone removes, checks off or reorders an item during a reorder, Caretaker checks for conflicts and refreshes the list.
 
 ## Daily review and location
 
 Choose **Calendar → Day** or **View full day** on a selected date. Each shift shows its scheduled hours, actual times, notes, unfinished tasks and completed items. The arrows step through adjacent days.
+
+### Correct a completed shift
+
+Admins can select a date in **Calendar** or expand a completed entry under **Hours & pay**.
+
+- **Edit shift** lets you correct the clock-in time, clock-out date and time, and notes. The clock-in date, caregiver, shift type, hourly rate, checklist timestamps and location readings stay as recorded. The app marks the shift as edited, shows the original times in the editor and recalculates pay. For an overnight shift, choose the actual clock-out date. Hours cannot overlap another shift for that caregiver or extend into the future.
+- **Remove shift** asks for confirmation. It removes that occurrence from the calendar, caregiver history and pay totals. The checklist no longer contributes to household history or same-day reminders. The rest of a weekly series stays in place. No new missed check-in is generated. Any queued location or missed check-in email for that occurrence is canceled. Urgent messages are preserved.
+
+Removed shifts and grocery items remain in the private database. There is no undo in the app. If someone else changes a shift while you edit it, refresh and review the latest details before trying again.
+
+### Location checks
 
 Location checks are on by default. To exempt a caregiver, open **Caregivers → Edit**, turn off **Location checks** and save. The same switch is available when adding a caregiver. The app skips location prompts, readings and location alerts at both clock-in and clock-out. The daily view shows **Location off**. Previous readings stay in the shift history. Missed check-ins and shift reminders still work.
 
@@ -69,7 +82,7 @@ npm test
 npm start
 ```
 
-Open http://localhost:4781/admin.html for local setup. A fresh local database accepts the first admin registration from the loopback app. The tests use in-memory databases and simulated push and email transports.
+Open http://localhost:4781/admin.html for local setup. A fresh local database accepts the first admin registration from the loopback app. Tests use in-memory or temporary SQLite databases and simulated push and email transports. See [AGENTS.md](AGENTS.md) for the code map, data handling rules and release checks.
 
 ## Deployment
 

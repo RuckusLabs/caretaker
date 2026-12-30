@@ -100,6 +100,17 @@ const locations = {
 };
 const distanceText = (ft) =>
   ft >= 528 ? Number((ft / 5280).toFixed(2)) + ' mi' : Math.round(ft).toLocaleString('en-US') + ' ft';
+// HTML date and time inputs use local wall time, even for an admin traveling outside Arizona.
+const arizona = (ms) => new Date(ms - 7 * 3600000).toISOString();
+const dateValue = (ms) => arizona(ms).slice(0, 10);
+const timeValue = (ms) => arizona(ms).slice(11, 16);
+const stampLabel = (ms) => format(ms, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+function completedActions(s) {
+  return `<div class="row between completed-actions">
+    <button class="text" data-action="editCompleted" data-id="${s.id}">${icon('pencil')} Edit shift</button>
+    <button class="text red" data-action="removeCompleted" data-id="${s.id}">${icon('trash')} Remove shift</button>
+  </div>`;
+}
 function punchTime(s, phase) {
   const stamp = phase === 'in' ? s.entered : s.exited;
   const status = s.locations?.[phase] || 'unknown';
@@ -107,6 +118,7 @@ function punchTime(s, phase) {
   const place = `<span class="row check-place ${tone}">${icon('map-pin')}${label}</span>`;
   const linked = ['inside', 'outside', 'uncertain', 'saved'].includes(status);
   return `<div><small>Clock ${phase}</small><b>${stamp ? time(stamp) : '—'}</b>
+  ${stamp && dateValue(stamp) !== s.day ? `<small>${shortDay(dateValue(stamp))}</small>` : ''}
   ${stamp ? (linked ? `<button class="place-link" data-action="locationDetails" data-id="${s.id}" data-value="${phase}" aria-label="Clock ${phase} location, ${label}">${place}</button>` : place) : '<small>Still on shift</small>'}</div>`;
 }
 function shiftStatus(e) {
@@ -179,13 +191,13 @@ function daily(e, full = false) {
     ? `<button class="text" data-action="plan" data-id="${e.id}">${icon('pencil')} Edit shift</button>`
     : !s.exited
       ? `<button class="text" data-action="end" data-id="${s.id}">Clock out caregiver</button>`
-      : '';
+      : completedActions(s);
   return `<article class="day-plan ${full ? 'card full-shift' : 'brief-shift'}">
     <div class="row between shift-label">${shiftTag(e.kind)}<span data-shift-status="${eventKey(e)}" class="shift-status ${tone}">${label}</span></div>
     <div class="shift-person row between"><h3>${name}</h3><span>${timeRange}</span></div>
     ${recurring}
     ${s ? `<div class="punches">${punchTime(s, 'in')}${punchTime(s, 'out')}</div>` : ''}
-    ${s?.exited ? `<small class="worked">Time worked · ${duration(s.exited - s.entered)}</small>` : ''}
+    ${s?.exited ? `<small class="worked">Time worked · ${duration(s.exited - s.entered)}${s.revision ? ' · Edited by admin' : ''}</small>` : ''}
     <div class="row between task-meter"><b>${s ? 'Checklist' : 'Planned checklist'}</b><span>${count}</span></div>
     ${s ? `<progress aria-label="Checklist progress" value="${done.length}" max="${checklist.length}"></progress>` : ''}
     ${full ? notes + details : `<details class="shift-details"><summary>${icon('list-checks')} Tasks${s?.notes ? ' & notes' : ''}</summary><div class="detail-body">${notes}${details}</div></details>`}
@@ -347,6 +359,11 @@ function lists() {
   );
 }
 let dates;
+let reportShifts = [];
+function completedShift(id) {
+  const shifts = ui.tab === 'report' ? reportShifts : ui.data.shifts;
+  return shifts.find((s) => s.id === Number(id) && s.exited);
+}
 function week(previous = false) {
   const day = ui.data.day;
   const start = addDay(day, -((new Date(day).getUTCDay() + 6) % 7) - (previous ? 7 : 0));
@@ -374,6 +391,8 @@ export async function loadReport() {
   const results = $('#results');
   try {
     const shifts = await api('report?' + new URLSearchParams(dates));
+    if (!results.isConnected) return;
+    reportShifts = shifts;
     if (!shifts.length) {
       results.innerHTML = empty('No completed shifts for this period.');
       return;
@@ -393,9 +412,10 @@ export async function loadReport() {
       <h3>Completed shifts</h3>${shifts
         .map(
           (s) => `<details class="report-shift">
-        <summary>${kindIcon(s.kind)}<span>${esc(s.name)} · ${shortDay(s.day)}<small>${time(s.entered)} – ${time(s.exited)}</small></span>
+        <summary>${kindIcon(s.kind)}<span>${esc(s.name)} · ${shortDay(s.day)}<small>${time(s.entered)} – ${dateValue(s.exited) === s.day ? time(s.exited) : stampLabel(s.exited)}</small></span>
         <b>${money(s.hours * s.rate)}</b></summary>
-        <div class="detail-body"><small>${duration(s.exited - s.entered)} worked · ${money(s.rate)}/hr</small>${taskList(s.tasks)}
+        <div class="detail-body"><small>${duration(s.exited - s.entered)} worked · ${money(s.rate)}/hr${s.revision ? ' · Edited by admin' : ''}</small>
+        ${completedActions(s)}${taskList(s.tasks)}
         ${s.notes ? `<p class="note">${esc(s.notes)}</p>` : ''}</div></details>`,
         )
         .join('')}`;
@@ -526,6 +546,34 @@ Object.assign(ui.actions, {
         ),
     );
   },
+  editCompleted({ id }) {
+    const s = completedShift(id);
+    modal(
+      'Edit completed shift',
+      `<form data-form="completed">
+      <input type="hidden" name="id" value="${s.id}">
+      <input type="hidden" name="revision" value="${s.revision}">
+      <p><strong>${esc(s.name)} · ${cap(s.kind)}</strong><br>${dayLabel(s.day, { dateStyle: 'medium' })} · Arizona time</p>
+      <div class="split">
+        <label>Clock-in<input type="time" name="start" value="${timeValue(s.entered)}" required></label>
+        <label>Clock-out<input type="time" name="end" value="${timeValue(s.exited)}" required></label>
+      </div>
+      <label>Clock-out date<input type="date" name="endDay" min="${s.day}" max="${ui.data.day}" value="${dateValue(s.exited)}" required></label>
+      <label>Shift notes<textarea name="notes" rows="3" maxlength="3000">${esc(s.notes)}</textarea></label>
+      ${s.revision ? `<small>Original times · ${stampLabel(s.original_entered)} – ${stampLabel(s.original_exited)}</small>` : ''}
+      <small>Hours and pay update for this shift only. Checklist times and location readings stay as recorded.</small>
+      ${footer()}</form>`,
+    );
+  },
+  removeCompleted({ id }) {
+    const s = completedShift(id);
+    ask(
+      'Remove completed shift?',
+      `Remove ${s.name}’s ${s.kind} shift on ${dayLabel(s.day, { dateStyle: 'medium' })} from the calendar, history and pay? Its checklist will stop counting toward household records. Other shifts stay in place. You can’t undo this in the app.`,
+      'Remove',
+      () => ui.save('remove-completed', { id: s.id, revision: s.revision }, 'Completed shift removed'),
+    );
+  },
   end({ id }) {
     ask(
       'Clock out now?',
@@ -574,6 +622,13 @@ Object.assign(ui.actions, {
   },
 });
 Object.assign(ui.forms, {
+  async completed(b) {
+    await ui.save(
+      'edit-completed',
+      { ...b, id: Number(b.id), revision: Number(b.revision) },
+      'Completed shift updated',
+    );
+  },
   async person(b) {
     const result = await ui.save('person', {
       ...b,
@@ -675,11 +730,13 @@ Object.assign(ui.actions, {
   async locationDetails({ id, value }) {
     const shift = ui.data.shifts.find((s) => s.id === Number(id));
     const r = await api('location-details', { shift: shift.id, phase: value });
+    const original =
+      value === 'in' ? (shift.original_entered ?? shift.entered) : (shift.original_exited ?? shift.exited);
     const [label, tone] = locations[r.status];
     const coord = `${r.latitude.toFixed(6)}, ${r.longitude.toFixed(6)}`;
     modal(
       'Clock-' + value + ' location',
-      `<p>${esc(shift.name)} · ${shortDay(shift.day)} · ${time(value === 'in' ? shift.entered : shift.exited)}</p>
+      `<p>${esc(shift.name)} · ${stampLabel(original)}${shift.revision ? ' · Original reading' : ''}</p>
     <div class="check-place row location-heading ${tone}">${icon('map-pin')} ${label}</div>
     <dl class="position-info">
       ${

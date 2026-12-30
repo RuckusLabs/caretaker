@@ -1,8 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { application } from '../server/http.js';
-import { instant, phoenix } from '../server/store.js';
+import { instant, openStore, phoenix } from '../server/store.js';
 
 const admin = { email: 'test@example.org', password: 'isolated-test-account' };
 const webOrigin = 'https://ruckuslabs.co';
@@ -43,6 +46,36 @@ async function setup(t, options = {}) {
   }
   return { ...app, root, out, client };
 }
+test('Upgrades carry forward known grocery dates and link existing missed alerts to the right caregiver', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'caretaker-upgrade-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, 'demo.sqlite');
+  const old = openStore(file);
+  old.db.exec(`
+    ALTER TABLE groceries DROP COLUMN verified;
+    ALTER TABLE groceries DROP COLUMN removed;
+    ALTER TABLE users DROP COLUMN missed_alerts_from;
+    ALTER TABLE users DROP COLUMN clock_out_reminders_from;
+    ALTER TABLE outbox DROP COLUMN caregiver;
+    ALTER TABLE outbox DROP COLUMN canceled;
+    INSERT INTO users(id,name,admin) VALUES(1,'Admin',1),(2,'One',0);
+    INSERT INTO groceries(title,added,bought,user) VALUES('Milk',100,200,2),('Apples',100,NULL,2);
+    INSERT INTO schedule(user,day,kind,start,end) VALUES(2,'2026-07-01','morning','07:00','13:00');
+    INSERT INTO messages(user,body,created) VALUES(1,'Missed',100);
+    INSERT INTO outbox(event,message,kind,created) VALUES('missed-1-2-2026-07-01-07:00',1,'missed',100);
+  `);
+  old.db.close();
+  const store = openStore(file);
+  t.after(() => store.db.close());
+  assert.deepEqual(
+    store.all('SELECT verified FROM groceries ORDER BY id').map((row) => row.verified),
+    [200, null],
+  );
+  assert.equal(store.one('SELECT caregiver FROM outbox').caregiver, 2);
+  assert.equal(store.one('SELECT missed_alerts_from FROM users WHERE id=2').missed_alerts_from, 0);
+  assert.equal(store.one('SELECT clock_out_reminders_from FROM users WHERE id=2').clock_out_reminders_from, 0);
+  assert.deepEqual(store.all('PRAGMA foreign_key_check'), []);
+});
 test('Public website uses scoped sessions, setup key and one-time invitation', async (t) => {
   const { client, root } = await setup(t, { secure: true, setupKey: 'test', webOrigin });
   const a = client(webOrigin),
@@ -670,4 +703,69 @@ test('Selected caregivers receive one shared announcement with private, independ
   );
   assert.equal(store.one('SELECT count(*) n FROM outbox').n, 0);
   assert.equal(out.length, 0);
+});
+
+test('Grocery verification survives unchecking. Only admins can remove an item from the shared list', async (t) => {
+  const { client, store } = await setup(t);
+  const a = client(),
+    c = client();
+  await a('admin-login', admin);
+  await c('login', { ...first, ...(await a('person', person)) });
+  for (const title of ['Rice', 'Soap', 'Rice']) await c('grocery', { title });
+  const list = async (who) => (await who('state')).groceries;
+  const [item] = await list(a);
+  const { id } = item;
+  assert.equal(item.verified, null);
+  const start = Date.now();
+  await c('grocery', { id, bought: true, verified: 1 });
+  const verified = (await list(a)).at(-1);
+  assert.equal(verified.verified, verified.bought);
+  assert.ok(verified.verified >= start);
+  await a('grocery', { id, bought: true });
+  assert.equal((await list(c)).at(-1).verified, verified.bought);
+  await a('grocery', { id, bought: false });
+  assert.equal((await list(c))[0].verified, verified.bought);
+  await c('grocery-order', { original: [3, 2, 1], order: [2, 3, 1] });
+  await client()('remove-grocery', { id }, 401);
+  await c('remove-grocery', { id }, 403);
+  await a('remove-grocery', { id });
+  await a('remove-grocery', { id }, 404);
+  await c('grocery-order', { original: [2, 3, 1], order: [1, 3, 2] }, 409);
+  await c('grocery', { title: 'Rice' });
+  assert.deepEqual(
+    (await list(a)).map((i) => i.id),
+    [4, 2, 1],
+  );
+  await c('grocery', { id, bought: true }, 404);
+  store.run('UPDATE groceries SET verified=1 WHERE id=1');
+  await c('grocery', { id: 1, bought: true });
+  assert.ok((await list(a)).at(-1).verified >= start);
+  await a('remove-grocery', { id: 1 });
+  assert.deepEqual(
+    (await list(c)).map((i) => i.id),
+    [4, 2],
+  );
+});
+
+test('Completed shift changes require an admin and never act on an open shift', async (t) => {
+  const { client } = await setup(t);
+  const a = client(),
+    c = client();
+  await a('admin-login', admin);
+  await c('login', { ...first, ...(await a('person', person)) });
+  const { id } = await c('clock-in', { kind: 'morning' });
+  const ref = { id, revision: 0 };
+  for (const action of ['edit-completed', 'remove-completed']) {
+    await client()(action, ref, 401);
+    await a(action, ref, 409);
+  }
+  await c('clock-out', { shift: id });
+  await c('edit-completed', ref, 403);
+  await c('remove-completed', ref, 403);
+  await a('remove-completed', { id }, 409);
+  await a('remove-completed', ref);
+  assert.deepEqual((await c('state')).history, []);
+  const next = await c('clock-in', { kind: 'morning' });
+  assert.notEqual(next.id, id);
+  await a('remove-completed', ref, 409);
 });

@@ -1,6 +1,22 @@
-import { $, esc, icon, ui, when, empty, modal, footer, dialog, api, toast } from './common.js';
+import { $, ask, esc, format, icon, ui, when, empty, modal, footer, dialog, api, toast } from './common.js';
 
 const needed = () => ui.data.groceries.filter((item) => !item.bought);
+
+function groceryRow(i) {
+  const title = esc(i.title);
+  const status = i.verified
+    ? 'Last verified ' + format(i.verified, { dateStyle: 'medium' })
+    : 'Added ' + when(i.added);
+  const remove = ui.data.user.admin
+    ? `<button type="button" class="bare round remove-grocery" data-action="removeGrocery" data-id="${i.id}"
+      aria-label="Remove ${title}" title="Remove item">${icon('trash')}</button>`
+    : '';
+  return `<div class="grocery-row">
+    <button type="button" data-id="${i.id}" data-action="bought" aria-pressed="${!!i.bought}" class="task ${i.bought ? 'done' : ''}">
+      <span class="box">${i.bought ? icon('check') : ''}</span>
+      <span>${title}</span><small>${status}</small>
+    </button>${remove}</div>`;
+}
 
 export function groceries() {
   const items = ui.data.groceries;
@@ -11,17 +27,23 @@ export function groceries() {
   return `<section class="card"><div class="row between grocery-heading"><h2>Grocery list</h2>${reorder}</div>
     <form data-form="grocery" class="row grocery-add"><input placeholder="Add an item" name="title" aria-label="Grocery item" maxlength="80" required>
       <button type="submit" class="primary">${icon('plus')} Add</button></form>
-    ${
-      items
-        .map(
-          (
-            i,
-          ) => `<button data-id="${i.id}" data-action="bought" class="task ${i.bought ? 'done' : ''}"><span class="box">${i.bought ? icon('check') : ''}</span>
-      <span>${esc(i.title)}</span><small>${i.bought ? 'Bought ' : 'Added '}${when(i.bought || i.added)}</small></button>`,
-        )
-        .join('') || empty('Your shared grocery list is empty.')
-    }
+    ${items.map(groceryRow).join('') || empty('Your shared grocery list is empty.')}
     ${items.some((i) => i.bought) ? '<small>Purchased items stay here for seven days.</small>' : ''}</section>`;
+}
+
+async function changeGrocery(path, data, message) {
+  const draft = $('.grocery-add input').value;
+  try {
+    await api(path, data);
+  } catch (error) {
+    if (error.status !== 404) throw error;
+    message = error.message;
+  }
+  dialog.close();
+  await ui.refresh();
+  const input = $('.grocery-add input');
+  if (input) input.value = draft;
+  if (message) toast(message);
 }
 
 Object.assign(ui.forms, {
@@ -54,7 +76,13 @@ Object.assign(ui.forms, {
 Object.assign(ui.actions, {
   bought({ id }) {
     const item = ui.data.groceries.find((i) => i.id === Number(id));
-    return ui.save('grocery', { id: item.id, bought: !item.bought });
+    return changeGrocery('grocery', { id: item.id, bought: !item.bought });
+  },
+  removeGrocery({ id }) {
+    const item = ui.data.groceries.find((i) => i.id === Number(id));
+    ask('Remove grocery item?', `Remove “${item.title}” from the shared list for everyone?`, 'Remove', () =>
+      changeGrocery('remove-grocery', { id: item.id }, 'Grocery item removed'),
+    );
   },
   reorderGroceries() {
     modal(

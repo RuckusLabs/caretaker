@@ -78,8 +78,9 @@ export function locations(store) {
     const now = Date.now();
     check(['in', 'out'].includes(b.phase), 'Choose a clock event.');
     const event = one(
-      `SELECT s.entered,s.exited FROM shifts s JOIN location_checks l ON s.id=l.shift
-      WHERE s.user=? AND s.id=? AND l.phase=? AND l.status='pending'`,
+      `SELECT coalesce(s.original_entered,s.entered) AS entered, coalesce(s.original_exited,s.exited) AS exited
+      FROM shifts s JOIN location_checks l ON s.id=l.shift
+      WHERE s.removed IS NULL AND s.user=? AND s.id=? AND l.phase=? AND l.status='pending'`,
       id,
       b.shift ?? 0,
       b.phase,
@@ -121,14 +122,20 @@ export function locations(store) {
   function summary(shift, now) {
     return Object.fromEntries(
       all('SELECT phase,status FROM location_checks WHERE shift=?', shift.id).map(({ phase, status }) => {
-        const at = phase === 'in' ? shift.entered : shift.exited;
+        const at =
+          phase === 'in' ? (shift.original_entered ?? shift.entered) : (shift.original_exited ?? shift.exited);
         return [phase, status === 'pending' && now - at > deadline ? 'timeout' : status];
       }),
     );
   }
   function details(b) {
     check(['in', 'out'].includes(b.phase), 'Choose a clock event.');
-    const reading = one('SELECT * FROM location_checks WHERE shift=? AND phase=?', b.shift ?? 0, b.phase);
+    const reading = one(
+      `SELECT l.* FROM location_checks l JOIN shifts s ON s.id=l.shift
+      WHERE s.removed IS NULL AND l.shift=? AND l.phase=?`,
+      b.shift ?? 0,
+      b.phase,
+    );
     check(reading, 'Location check not found.', 404);
     return reading;
   }
@@ -155,8 +162,8 @@ const localTime = new Intl.DateTimeFormat('en-US', {
 // recovers interrupted requests, and the unique outbox event makes retries safe.
 export function reviewLocations(store, alertAdmin, now = Date.now()) {
   const events = store.all(`SELECT c.shift,c.phase,c.status,c.radius,c.distance,s.name,
-    CASE c.phase WHEN 'in' THEN s.entered ELSE s.exited END AS at
-    FROM location_checks c JOIN shifts s ON s.id=c.shift WHERE c.needs_review=1`);
+    CASE c.phase WHEN 'in' THEN coalesce(s.original_entered,s.entered) ELSE coalesce(s.original_exited,s.exited) END AS at
+    FROM location_checks c JOIN shifts s ON s.id=c.shift WHERE c.needs_review=1 AND s.removed IS NULL`);
   for (const event of events) {
     const { shift, phase, at } = event;
     let status = event.status;

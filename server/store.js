@@ -148,10 +148,17 @@ export function openStore(file) {
   column('users', 'clock_out_reminders_from', 'INTEGER DEFAULT 0');
   column('outbox', 'caregiver', 'INTEGER REFERENCES users(id)');
   column('outbox', 'canceled', 'INTEGER');
+  // Older pending alerts encoded the caregiver in the schedule event key.
+  db.exec(`UPDATE outbox SET caregiver=s.user FROM schedule AS s
+    WHERE outbox.kind='missed' AND caregiver IS NULL AND sent IS NULL
+      AND event='missed-'||s.id||'-'||s.user||'-'||s.day||'-'||s.start`);
   column('sessions', 'announcement_through', 'INTEGER NOT NULL DEFAULT 0');
   column('announcements', 'persistent', 'INTEGER NOT NULL DEFAULT 0');
   column('messages', 'deleted', 'INTEGER');
   column('groceries', 'sort_id', 'INTEGER');
+  column('groceries', 'removed', 'INTEGER');
+  column('groceries', 'verified', 'INTEGER');
+  db.exec('UPDATE groceries SET verified=bought WHERE verified IS NULL AND bought IS NOT NULL');
   // Only new clock events should generate location notifications.
   column('location_checks', 'needs_review', 'INTEGER NOT NULL DEFAULT 0');
   db.exec('CREATE INDEX IF NOT EXISTS location_review ON location_checks(needs_review) WHERE needs_review=1');
@@ -159,6 +166,10 @@ export function openStore(file) {
   column('tasks', 'scheduled', 'INTEGER NOT NULL DEFAULT 0');
   column('tasks', 'required', 'INTEGER NOT NULL DEFAULT 0');
   column('shifts', 'routine_seen', 'INTEGER NOT NULL DEFAULT 0');
+  column('shifts', 'revision', 'INTEGER NOT NULL DEFAULT 0');
+  column('shifts', 'original_entered', 'INTEGER');
+  column('shifts', 'original_exited', 'INTEGER');
+  column('shifts', 'removed', 'INTEGER');
   db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS occurrence ON schedule(series,day) WHERE series IS NOT NULL;
     CREATE INDEX IF NOT EXISTS schedule_day ON schedule(day);
     CREATE INDEX IF NOT EXISTS activity_time ON tasks(activity,done) WHERE done IS NOT NULL;`);

@@ -2,6 +2,7 @@ import { check, field } from './auth.js';
 import { checklist, instant, optional, phoenix, supplies, templates, windows } from './store.js';
 
 import { announcements } from './announcements.js';
+import { changeCompletedShift } from './completed.js';
 import { locations } from './location.js';
 import { date, days, kind, offset, weekday, savePlan, ensureSchedule } from './schedule.js';
 
@@ -19,7 +20,7 @@ export function care(store, alerts) {
       if (!t.scheduled || t.done) return t;
       const covered = one(
         `SELECT t.done,s.name FROM tasks t JOIN shifts s ON s.id=t.shift
-        WHERE t.activity=? AND t.done>=? AND t.done<? AND t.shift<>? ORDER BY t.done DESC,t.id DESC LIMIT 1`,
+        WHERE s.removed IS NULL AND t.activity=? AND t.done>=? AND t.done<? AND t.shift<>? ORDER BY t.done DESC,t.id DESC LIMIT 1`,
         t.activity,
         start,
         end,
@@ -60,14 +61,14 @@ export function care(store, alerts) {
           key,
           one(
             `SELECT done, name FROM tasks
-        JOIN shifts ON shift=shifts.id WHERE activity=? AND done IS NOT NULL ORDER BY done DESC,tasks.id DESC LIMIT 1`,
+        JOIN shifts ON shift=shifts.id WHERE shifts.removed IS NULL AND activity=? AND done IS NOT NULL ORDER BY done DESC,tasks.id DESC LIMIT 1`,
             key,
           ) ?? null,
         ]),
       ),
       stock: all('SELECT item,level,note,updated,name FROM stock JOIN users ON users.id=stock.user'),
       groceries: all(
-        `SELECT id,title,added,bought FROM groceries WHERE bought IS NULL OR bought>?
+        `SELECT id,title,added,bought,verified FROM groceries WHERE removed IS NULL AND (bought IS NULL OR bought>?)
         ORDER BY bought IS NOT NULL, CASE WHEN bought IS NULL THEN coalesce(sort_id,id) ELSE id END DESC`,
         now - 7 * 86400000,
       ),
@@ -85,7 +86,7 @@ export function care(store, alerts) {
         day,
       );
       status.history = all(
-        `SELECT id,day,kind,entered,exited FROM shifts WHERE user=? AND exited IS NOT NULL ORDER BY entered DESC LIMIT 10`,
+        `SELECT id,day,kind,entered,exited FROM shifts WHERE user=? AND exited IS NOT NULL AND removed IS NULL ORDER BY entered DESC LIMIT 10`,
         user.id,
       );
     } else {
@@ -111,13 +112,15 @@ export function care(store, alerts) {
         from,
         to,
       );
-      status.shifts = all('SELECT * FROM shifts WHERE day BETWEEN ? AND ? ORDER BY entered', from, to).map(
-        (s) => ({
-          ...s,
-          locations: location.summary(s, now),
-          tasks: shiftTasks(s),
-        }),
-      );
+      status.shifts = all(
+        'SELECT * FROM shifts WHERE removed IS NULL AND day BETWEEN ? AND ? ORDER BY entered',
+        from,
+        to,
+      ).map((s) => ({
+        ...s,
+        locations: location.summary(s, now),
+        tasks: shiftTasks(s),
+      }));
       status.open = all('SELECT id,name,day,kind,entered FROM shifts WHERE exited IS NULL');
     }
     return status;
@@ -178,7 +181,7 @@ export function care(store, alerts) {
       // Only exchange the existing sort keys. A new item still lands first and
       // a temporarily checked item retains its place if it is unchecked.
       const slots = all(
-        'SELECT id,coalesce(sort_id,id) AS position FROM groceries WHERE bought IS NULL ORDER BY position DESC',
+        'SELECT id,coalesce(sort_id,id) AS position FROM groceries WHERE removed IS NULL AND bought IS NULL ORDER BY position DESC',
       ).filter((row) => ids.has(row.id));
       check(
         slots.length === original.length && slots.every((row, i) => row.id === original[i]),
@@ -192,6 +195,8 @@ export function care(store, alerts) {
     });
   }
   function update(path, user, b) {
+    if (user.admin && (path === 'edit-completed' || path === 'remove-completed'))
+      return changeCompletedShift(store, b, path === 'remove-completed');
     if (path === 'grocery-order') return reorderGroceries(b);
     if (path === 'announce' && user.admin) return notices.publish(b);
     if (path === 'announcement-frequency' && user.admin) return notices.frequency(b);
@@ -281,13 +286,29 @@ export function care(store, alerts) {
         const label = b.category === 'urgent' ? 'Urgent feedback' : 'Supply request';
         alerts.alertAdmin(b.category, label + ' from ' + user.name + ' — ' + message);
       }
+    } else if (path === 'remove-grocery' && user.admin) {
+      // Keep the original ID and sort position reserved, even on older devices with a stale list.
+      check(
+        run('UPDATE groceries SET removed=? WHERE id=? AND removed IS NULL', Date.now(), b.id ?? 0).changes,
+        'This item was already removed.',
+        404,
+      );
     } else if (path === 'grocery') {
       if (b.id) {
         check(typeof b.bought === 'boolean', 'Check the item status.');
+        const bought = b.bought ? Date.now() : null;
         check(
-          run('UPDATE groceries SET bought=?,user=? WHERE id=?', b.bought ? Date.now() : null, user.id, b.id)
-            .changes,
-          'Item not found.',
+          run(
+            `UPDATE groceries SET bought=CASE WHEN ? IS NULL THEN NULL ELSE coalesce(bought,?) END,
+            verified=coalesce(bought,?,verified),user=?
+            WHERE id=? AND removed IS NULL`,
+            bought,
+            bought,
+            bought,
+            user.id,
+            b.id,
+          ).changes,
+          'This item was already removed.',
           404,
         );
       } else run('INSERT INTO groceries(title,added,user) VALUES(?,?,?)', field(b.title, 80), Date.now(), user.id);
@@ -344,7 +365,7 @@ export function care(store, alerts) {
     check(start <= end, 'Choose an end date on or after the start date.');
     return all(
       `SELECT s.*,u.phone FROM shifts s JOIN users u ON u.id=s.user
-      WHERE s.day BETWEEN ? AND ? AND s.exited IS NOT NULL ORDER BY s.entered`,
+      WHERE s.day BETWEEN ? AND ? AND s.exited IS NOT NULL AND s.removed IS NULL ORDER BY s.entered`,
       start,
       end,
     ).map((s) => ({ ...s, tasks: shiftTasks(s), hours: Math.floor((s.exited - s.entered + 1799999) / 3600000) }));

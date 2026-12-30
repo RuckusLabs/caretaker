@@ -327,3 +327,104 @@ test('Last bath and litter show who did each task, including custom checklists, 
   act(3, 'clock-out', { shift: evening.id });
   assert.equal(state(4).latest.litter.name, 'Worker 3');
 });
+
+test('Editing completed hours updates pay and history, preserving original readings, checklist and rate', (t) => {
+  const { store, act, plan, state, notices } = fixture(t);
+  plan(morning);
+  const entered = instant(start, '07:05') + 12345;
+  t.mock.timers.setTime(entered);
+  const { id } = act(2, 'clock-in', { kind: 'morning', shareLocation: false });
+  const bath = state(2).active.tasks.find((t) => t.activity === 'bath');
+  act(2, 'task', { shift: id, id: bath.id, done: true });
+  const exited = instant(start, '12:35') + 12346;
+  t.mock.timers.setTime(exited);
+  act(2, 'clock-out', { shift: id, shareLocation: true, notes: 'Original' });
+  const before = state().shifts[0];
+  const report = () => care(store, notices).report(start, start)[0];
+  const edit = (change) =>
+    act(1, 'edit-completed', {
+      id,
+      revision: 0,
+      start: '07:05',
+      end: '12:35',
+      endDay: start,
+      notes: 'Corrected',
+      ...change,
+    });
+  assert.equal(report().hours, 6);
+  for (const change of [
+    { start: '06:80' },
+    { endDay: '2027-02-30' },
+    { notes: 42 },
+    { notes: 'x'.repeat(3001) },
+    { end: '06:00' },
+    { end: '13:00' },
+  ])
+    assert.throws(() => edit(change));
+  assert.equal(report().notes, 'Original');
+  edit({ rate: 1, user: 3 });
+  assert.equal(report().hours, 6);
+  assert.equal(report().exited, exited);
+  assert.equal(report().entered, entered);
+  assert.throws(() => edit({}), /changed/);
+  assert.throws(() => act(1, 'remove-completed', { id, revision: 0 }), /changed/);
+  edit({ revision: 1, start: '08:30', end: '11:45' });
+  const after = state().shifts[0];
+  assert.equal(after.original_entered, entered);
+  assert.equal(after.original_exited, exited);
+  assert.equal(after.locations.out, 'pending');
+  assert.equal(after.plan, before.plan);
+  assert.deepEqual(before.tasks, after.tasks);
+  assert.equal(state(2).history[0].exited, instant(start, '11:45'));
+  assert.equal(report().entered, instant(start, '08:30'));
+  assert.equal(report().notes, 'Corrected');
+  assert.equal(report().hours, 3);
+  assert.equal(report().rate, 2000);
+  assert.equal(report().user, 2);
+  assert.equal(
+    act(2, 'location', { shift: id, phase: 'out', latitude: 30, longitude: -110, accuracy: 10, timestamp: exited })
+      .saved,
+    true,
+  );
+  t.mock.timers.setTime(instant(start, '16:00'));
+  act(2, 'clock-in', { kind: 'evening' });
+  t.mock.timers.setTime(instant(start, '17:45'));
+  assert.throws(() => edit({ revision: 2, end: '16:30' }), /overlap/);
+  assert.equal(report().hours, 3);
+});
+
+test('Removing a completed occurrence excludes it from reports and care history without regenerating it or sending missed alerts', (t) => {
+  const { store, act, plan, state, notices, byDay } = fixture(t);
+  plan(morning);
+  const original = byDay(start);
+  const next = byDay(offset(start, 1));
+  t.mock.timers.setTime(instant(start, '07:35'));
+  const { id } = act(2, 'clock-in', { kind: 'morning', shareLocation: false });
+  const bath = state(2).active.tasks.find((t) => t.activity === 'bath');
+  act(2, 'task', { shift: id, id: bath.id, done: true });
+  t.mock.timers.setTime(instant(start, '13:00'));
+  act(2, 'clock-out', { shift: id, shareLocation: true, notes: 'Needs attention', urgent: true });
+  assert.equal(state(3).latest.bath.done, instant(start, '07:35'));
+  act(3, 'clock-in', { kind: 'evening', shareLocation: true });
+  const covered = () => state(3).active.tasks.find((t) => t.activity === 'bath').covered;
+  assert.ok(covered());
+  const count = store.one('SELECT count(*) n FROM messages').n;
+  act(1, 'remove-completed', { id, revision: 0 });
+  assert.throws(() => act(1, 'location-details', { shift: id, phase: 'in' }), /not found/);
+  assert.throws(() => act(2, 'location', { shift: id, phase: 'out', error: 'denied' }), /no longer open/);
+  assert.deepEqual(care(store, notices).report(start, start), []);
+  assert.equal(state(3).latest.bath, null);
+  assert.equal(covered(), undefined);
+  assert.equal(state().shifts.length, 1);
+  assert.deepEqual(state(2).history, []);
+  assert.ok(store.one('SELECT 1 FROM weekly_skips WHERE series=? AND day=?', original.series, start));
+  ensureSchedule(store, start, '2028-04-10');
+  notices.tick();
+  assert.equal(byDay(start), undefined);
+  assert.deepEqual(byDay(offset(start, 1)), next);
+  assert.equal(store.one('SELECT count(*) n FROM messages').n, count);
+  assert.deepEqual(
+    store.all('SELECT kind FROM outbox WHERE canceled IS NULL').map((row) => row.kind),
+    ['urgent'],
+  );
+});
