@@ -40,8 +40,8 @@ export function alerts(
     location_missing: 'Shift location missing',
   };
   const checkLocations = (now) => reviewLocations(store, alertAdmin, now);
-  function alertAdmin(kind, detail, event, now) {
-    const alert = mail.enqueue(kind, detail, event, now);
+  function alertAdmin(kind, detail, event, now, caregiver) {
+    const alert = mail.enqueue(kind, detail, event, now, caregiver);
     if (alert)
       for (const sub of all('SELECT * FROM subscriptions WHERE user=?', alert.user))
         void deliver(sub, titles[kind] + '. Open Caretaker to review.', alert.message);
@@ -78,13 +78,14 @@ export function alerts(
   }
   function missed(now = Date.now()) {
     const plans = all(
-      `SELECT s.*,u.name FROM schedule s JOIN users u ON u.id=s.user
-      WHERE s.day<=? AND NOT EXISTS(SELECT 1 FROM shifts WHERE plan=s.id)
+      `SELECT s.*,u.name,u.missed_alerts_from FROM schedule s JOIN users u ON u.id=s.user
+      WHERE u.missed_alerts_from IS NOT NULL AND s.day<=? AND NOT EXISTS(SELECT 1 FROM shifts WHERE plan=s.id)
       AND NOT EXISTS(SELECT 1 FROM outbox WHERE event='missed-'||s.id||'-'||s.user||'-'||s.day||'-'||s.start)`,
       phoenix(now).day,
     );
     for (const p of plans) {
-      if (now < instant(p.day, p.start) + 30 * 60000) continue;
+      const due = instant(p.day, p.start) + 30 * 60000;
+      if (now < due || due < p.missed_alerts_from) continue;
       alertAdmin(
         'missed',
         p.name +
@@ -97,6 +98,7 @@ export function alerts(
           ' (Arizona time).',
         ['missed', p.id, p.user, p.day, p.start].join('-'),
         now,
+        p.user,
       );
     }
   }
@@ -115,20 +117,22 @@ export function alerts(
       run('UPDATE schedule SET reminded=1 WHERE id=?', plan.id);
       if (until > 0) notify(plan.user, 'Your ' + plan.kind + ' shift starts soon.');
     }
-    for (const shift of all(`SELECT s.*,p.end FROM shifts s LEFT JOIN schedule p ON p.id=s.plan
-      WHERE s.exited IS NULL AND s.reminded<2`)) {
+    for (const shift of all(`SELECT s.*,p.end,u.clock_out_reminders_from FROM shifts s
+      JOIN users u ON u.id=s.user LEFT JOIN schedule p ON p.id=s.plan
+      WHERE u.clock_out_reminders_from IS NOT NULL AND s.exited IS NULL AND s.reminded<2`)) {
       const end = instant(shift.day, shift.end || windows[shift.kind].end);
       const overdue = end + 15 * 60000;
       // The persisted stage also prevents a delayed tick from sending two alerts together.
       const stage = now >= overdue ? 2 : now >= end ? 1 : 0;
-      if (stage <= shift.reminded) continue;
+      const due = stage === 2 ? overdue : end;
+      if (stage <= shift.reminded || due < shift.clock_out_reminders_from) continue;
       const claimed = run(
         'UPDATE shifts SET reminded=? WHERE id=? AND exited IS NULL AND reminded<?',
         stage,
         shift.id,
         stage,
       );
-      if (!claimed.changes || shift.entered >= (stage === 2 ? overdue : end)) continue;
+      if (!claimed.changes || shift.entered >= due) continue;
       notify(
         shift.user,
         stage === 2

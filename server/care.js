@@ -50,7 +50,7 @@ export function care(store, alerts) {
       user: { name: user.name, id: user.id, admin: !!user.admin },
       pushKey: alerts.publicKey,
       messages: all(
-        `SELECT m.*,o.id AS mail,o.kind,o.sent,o.attempts FROM messages m LEFT JOIN outbox o ON o.message=m.id
+        `SELECT m.*,o.id AS mail,o.kind,o.sent,o.attempts,o.canceled FROM messages m LEFT JOIN outbox o ON o.message=m.id
         WHERE m.user=? AND m.deleted IS NULL ORDER BY m.id DESC LIMIT 100`,
         user.id,
       ),
@@ -74,6 +74,7 @@ export function care(store, alerts) {
     };
     if (!user.admin) {
       status.user.locationEnabled = user.location_enabled !== 0;
+      status.user.clockOutReminders = user.clock_out_reminders_from !== null;
       status.announcement = notices.next(user);
       const active = open(user.id);
       status.active = active ? { ...active, tasks: shiftTasks(active) } : null;
@@ -94,11 +95,15 @@ export function care(store, alerts) {
       status.checklists = Object.fromEntries(
         Object.entries(status.templates).map(([kind, items]) => [kind, checklist(items)]),
       );
-      status.people = all(`SELECT id,name,phone,rate,password IS NOT NULL AS enrolled,expires,location_enabled
-        FROM users WHERE admin=0 AND archived=0 ORDER BY name`).map(({ location_enabled, ...person }) => ({
-        ...person,
-        locationEnabled: !!location_enabled,
-      }));
+      status.people = all(`SELECT id,name,phone,rate,password IS NOT NULL AS enrolled,expires,location_enabled,
+          missed_alerts_from,clock_out_reminders_from FROM users WHERE admin=0 AND archived=0 ORDER BY name`).map(
+        ({ location_enabled, missed_alerts_from, clock_out_reminders_from, ...person }) => ({
+          ...person,
+          locationEnabled: !!location_enabled,
+          missedCheckInAlerts: missed_alerts_from !== null,
+          clockOutReminders: clock_out_reminders_from !== null,
+        }),
+      );
       status.schedule = all(
         `SELECT s.*,u.name,w.weekdays,w.until_day FROM schedule s JOIN users u ON u.id=s.user
         LEFT JOIN weekly_series w ON w.id=s.series

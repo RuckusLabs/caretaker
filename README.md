@@ -40,6 +40,13 @@ Tap the frequency with the pencil on an announcement to change it. Turning on re
 
 ## Notifications
 
+Under **Caregivers → Edit**, each profile has two independent switches. Both are on by default.
+
+- **Missed check-in alerts** notify the admin after 30 minutes. Turning this off also cancels any missed check-in email still queued for that caregiver. The calendar still shows missed check-ins.
+- **Clock-out reminders** notify the caregiver when the shift ends and again 15 minutes later if they are still clocked in. This also applies to unscheduled shifts.
+
+Turning either switch back on resumes future reminders without sending old ones. Neither switch changes location checks, schedule updates, pre-shift reminders, urgent feedback or supply requests.
+
 Open the bell on a personal device to enable Web Push. A short explanation appears before the device permission prompt. Choosing **Not now** leaves notifications off. The location prompt at each clock event also explains why a reading is requested and lets the caregiver continue without sharing. On iPhone or iPad, first add the site to the Home Screen and open it from there. Notifications stay enabled after sign-out until disabled. A caregiver gets assignment changes, a reminder 15 minutes before a planned shift and a clock-out reminder at its end. If still clocked in 15 minutes after the end, the caregiver gets one follow-up. Unscheduled shifts use the default end time. These reminders never clock anyone out automatically.
 
 The admin receives an in-app alert and optional Web Push for urgent feedback, urgent shift notes, explicit supply requests, stock changing to Low or Out, and a scheduled shift without a check-in after 30 minutes. Each caregiver clock-in and clock-out also triggers an admin alert if the device is outside the configured radius or no usable location is received. The app distinguishes skipped sharing, denied permission, failed readings and timeouts. A reading that overlaps the boundary stays uncertain. If the device disconnects before sending a reading, the server waits one minute, then alerts on its next check. Admin-assisted clock-outs are exempt. These checks apply to new clock events only.

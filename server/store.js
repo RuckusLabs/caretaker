@@ -143,6 +143,11 @@ export function openStore(file) {
       db.exec('ALTER TABLE ' + table + ' ADD COLUMN ' + name + ' ' + definition);
   }
   column('users', 'location_enabled', 'INTEGER NOT NULL DEFAULT 1 CHECK(location_enabled IN (0,1))');
+  // NULL disables an alert. A new start time prevents replaying missed alerts after re-enabling it.
+  column('users', 'missed_alerts_from', 'INTEGER DEFAULT 0');
+  column('users', 'clock_out_reminders_from', 'INTEGER DEFAULT 0');
+  column('outbox', 'caregiver', 'INTEGER REFERENCES users(id)');
+  column('outbox', 'canceled', 'INTEGER');
   column('sessions', 'announcement_through', 'INTEGER NOT NULL DEFAULT 0');
   column('announcements', 'persistent', 'INTEGER NOT NULL DEFAULT 0');
   column('messages', 'deleted', 'INTEGER');

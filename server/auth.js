@@ -195,12 +195,17 @@ export function auth(store, options) {
       const phone = field(b.phone, 18).replace(/\D/g, '');
       check(phone.length === 10, 'Use a 10-digit phone number.');
       check(Number.isInteger(b.rate) && b.rate >= 0 && b.rate <= 1000000, 'Check the hourly rate.');
-      check(
-        b.locationEnabled === undefined || typeof b.locationEnabled === 'boolean',
-        'Check the location setting.',
-      );
-      // Older admin pages omit this field when editing a name, phone or rate.
+      for (const key of ['locationEnabled', 'missedCheckInAlerts', 'clockOutReminders']) {
+        check(b[key] === undefined || typeof b[key] === 'boolean', 'Check the caregiver settings.');
+      }
+      // Preserve omitted switches on older admin pages and edits to unrelated fields.
       const enabled = Number(b.locationEnabled ?? current?.location_enabled ?? true);
+      function alertsFrom(value, previous = 0) {
+        if (value === undefined) return previous;
+        return value ? (previous ?? Date.now()) : null;
+      }
+      const missedFrom = alertsFrom(b.missedCheckInAlerts, current?.missed_alerts_from);
+      const remindersFrom = alertsFrom(b.clockOutReminders, current?.clock_out_reminders_from);
       check(
         !one(
           'SELECT 1 FROM users WHERE substr(phone,-4)=? AND archived=0 AND id<>?',
@@ -212,22 +217,33 @@ export function auth(store, options) {
       );
       if (!current) {
         const id = run(
-          'INSERT INTO users(name,phone,rate,location_enabled) VALUES(?,?,?,?)',
+          'INSERT INTO users(name,phone,rate,location_enabled,missed_alerts_from,clock_out_reminders_from) VALUES(?,?,?,?,?,?)',
           name,
           phone,
           b.rate,
           enabled,
+          missedFrom,
+          remindersFrom,
         ).lastInsertRowid;
         return invite(id);
       }
       run(
-        'UPDATE users SET name=?,phone=?,rate=?,location_enabled=? WHERE id=?',
+        'UPDATE users SET name=?,phone=?,rate=?,location_enabled=?,missed_alerts_from=?,clock_out_reminders_from=? WHERE id=?',
         name,
         phone,
         b.rate,
         enabled,
+        missedFrom,
+        remindersFrom,
         b.id,
       );
+      if (current.missed_alerts_from !== null && missedFrom === null) {
+        run(
+          "UPDATE outbox SET canceled=? WHERE caregiver=? AND kind='missed' AND sent IS NULL AND canceled IS NULL",
+          Date.now(),
+          b.id,
+        );
+      }
       if (current.location_enabled && !enabled) {
         // Close any outstanding request before a late GPS reading or timeout can arrive.
         run(

@@ -13,7 +13,8 @@ function fixture(t) {
   const store = openStore(':memory:');
   t.after(() => store.db.close());
   store.run("INSERT INTO users(id,name,admin) VALUES(1,'Test admin',1)");
-  for (let i = 2; i <= 5; i++) store.run('INSERT INTO users(id,name) VALUES(?,?)', i, 'Worker ' + i);
+  for (let i = 2; i <= 5; i++)
+    store.run('INSERT INTO users(id,name,phone) VALUES(?,?,?)', i, 'Worker ' + i, '202555010' + i);
   const pushes = [];
   const notices = alerts(store, { send: async (sub, data) => pushes.push(JSON.parse(data).body) });
   const app = care(store, notices);
@@ -121,6 +122,80 @@ test('Recurring shifts trigger one start reminder and one missed check, with no 
   notices.tick(instant(start, '07:30'));
   notices.tick(instant(offset(start, 1), '07:30'));
   assert.equal(state().messages.length, 1);
+});
+
+test('Missed alerts can be muted per caregiver without replay or affecting pre-shift reminders', (t) => {
+  const { store, state, notices, plan, pushes } = fixture(t);
+  const edit = (enabled) =>
+    auth(store, {}).manage({
+      id: 2,
+      name: 'Worker 2',
+      phone: '2025550102',
+      rate: 2000,
+      missedCheckInAlerts: enabled,
+    });
+  edit(false);
+  plan(morning);
+  plan({ ...morning, user: 3, weekdays: undefined });
+  store.run("INSERT INTO subscriptions VALUES ('admin',1,'{}')");
+  notices.tick(instant(start, '06:45'));
+  assert.equal(state(2).messages.filter((m) => m.body.includes('starts soon')).length, 1);
+  t.mock.timers.setTime(instant(start, '07:31'));
+  notices.tick();
+  assert.equal(pushes.length, 1);
+  assert.equal(state().messages.length, 1);
+  assert.match(state().messages[0].body, /Worker 3 missed/);
+  assert.equal(state().schedule.filter((p) => p.day === start).length, 2);
+  edit(true);
+  alerts(store).tick();
+  assert.equal(state().messages.length, 1);
+  notices.tick(instant(offset(start, 1), '07:30'));
+  assert.equal(pushes.length, 2);
+  assert.match(state().messages[0].body, /Worker 2 missed/);
+});
+
+test('Clock-out preferences apply to open shifts, including the follow-up, with no catch-up reminders', (t) => {
+  const { store, state, notices, plan, act, pushes } = fixture(t);
+  const edit = (id, enabled) =>
+    auth(store, {}).manage({
+      id,
+      name: 'Worker ' + id,
+      phone: '202555010' + id,
+      rate: 2000,
+      clockOutReminders: enabled,
+    });
+  plan({ ...morning, weekdays: undefined, end: '12:30' });
+  for (const id of [2, 3, 4]) {
+    store.run("INSERT INTO subscriptions VALUES (?,?,'{}')", 'client' + id, id);
+    act(id, 'clock-in', { kind: 'morning' });
+  }
+  edit(2, false);
+  edit(3, false);
+  notices.tick(instant(start, '12:30'));
+  notices.tick(instant(start, '12:45'));
+  assert.deepEqual(pushes, []);
+  notices.tick(instant(start, '13:00'));
+  assert.equal(pushes.length, 1);
+  assert.match(pushes[0], /ending/);
+  edit(4, false);
+  t.mock.timers.setTime(instant(start, '13:16'));
+  notices.tick();
+  edit(2, true);
+  edit(3, true);
+  edit(4, true);
+  assert.equal(store.one('SELECT count(*) n FROM subscriptions').n, 3);
+  alerts(store).tick();
+  assert.equal(pushes.length, 1);
+  for (const id of [2, 3, 4]) {
+    assert.ok(state(id).active);
+    assert.equal(state(id).messages.filter((m) => m.body.includes('clock out')).length, id === 4 ? 1 : 0);
+  }
+  act(2, 'clock-out', { shift: state(2).active.id });
+  act(2, 'clock-in', { kind: 'evening' });
+  notices.tick(instant(start, '20:00'));
+  notices.tick(instant(start, '20:15'));
+  assert.equal(pushes.length, 3);
+  assert.match(pushes[2], /still clocked in/);
 });
 
 test('Sunday bath, Monday sheets, Wednesday combined prompt, once per shift and household day', (t) => {

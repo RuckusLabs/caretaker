@@ -271,6 +271,38 @@ function calendar() {
   );
 }
 
+const caregiverSettings = [
+  {
+    key: 'locationEnabled',
+    symbol: 'map-pin',
+    title: 'Location checks',
+    detail: 'Ask for location at clock-in and clock-out. Alert the admin if missing or out of range.',
+  },
+  {
+    key: 'missedCheckInAlerts',
+    symbol: 'bell-ring',
+    title: 'Missed check-in alerts',
+    detail: 'Alert the admin after 30 minutes. Email if unopened for 15 more minutes.',
+  },
+  {
+    key: 'clockOutReminders',
+    symbol: 'clock-3',
+    title: 'Clock-out reminders',
+    detail: 'Remind this caregiver at shift end and 15 minutes later if still clocked in.',
+  },
+];
+function caregiverSwitches(p) {
+  return `<div class="caregiver-settings">${caregiverSettings
+    .map(
+      ({ key, symbol, title, detail }) => `
+    <label>
+      <span id="${key}-label" class="row">${icon(symbol)} ${title}</span>
+      <input type="checkbox" role="switch" name="${key}" aria-labelledby="${key}-label" aria-describedby="${key}-help" ${p?.[key] === false ? '' : 'checked'}>
+      <small id="${key}-help">${detail}</small>
+    </label>`,
+    )
+    .join('')}</div>`;
+}
 function team() {
   return (
     page('Caregivers', addPerson) +
@@ -280,7 +312,10 @@ function team() {
           (p) => `
     <article><div class="row"><span class="circle">${esc(p.name[0])}</span><div><strong>${esc(p.name)}</strong>
       <small>${esc(p.phone.replace(/^(\d{3})(\d{3})(\d{4})$/, '($1) $2-$3'))} · ${money(p.rate)}/hr</small>
-      ${p.locationEnabled === false ? `<small class="row check-place">${icon('map-pin')} Location checks off</small>` : ''}</div></div>
+      ${caregiverSettings
+        .filter(({ key }) => p[key] === false)
+        .map(({ title, symbol }) => `<small class="row check-place">${icon(symbol)} ${title} off</small>`)
+        .join('')}</div></div>
       <span class="tag ${p.enrolled ? 'Stocked' : ''}">${p.enrolled ? 'PIN set' : p.expires < Date.now() ? 'Invite expired' : 'Invited'}</span>
       <div class="row"><button class="secondary" data-action="reset" data-id="${p.id}">${icon('key-round')}${p.enrolled ? 'Reset PIN' : 'New invite'}</button>
       <button class="secondary" data-action="person" data-id="${p.id}">${icon('pencil')} Edit</button></div></article>`,
@@ -509,11 +544,7 @@ Object.assign(ui.actions, {
       <label>Phone number<input name="phone" type="tel" maxlength="18" placeholder="(555) 555-1234" required value="${esc(p?.phone)}"></label>
       <small>${p ? 'Changing this number resets their PIN.' : 'Last four digits must be unique.'}</small>
       <label>Hourly rate ($)<input name="rate" type="number" step="0.01" min="0" required value="${p ? p.rate / 100 : 0}"></label>
-      <label class="location-setting">
-        <span id="location-label" class="row">${icon('map-pin')} Location checks</span>
-        <input type="checkbox" role="switch" name="locationEnabled" aria-labelledby="location-label" aria-describedby="location-help" ${p?.locationEnabled === false ? '' : 'checked'}>
-        <small id="location-help">Turn off to skip location requests and alerts at clock-in and clock-out.</small>
-      </label>
+      ${caregiverSwitches(p)}
       ${footer(id ? 'Save changes' : 'Create invitation')}</form>
       ${p ? `<button class="text red" data-action="archive" data-id="${id}">Remove caregiver</button>` : ''}`,
     );
@@ -548,7 +579,7 @@ Object.assign(ui.forms, {
       ...b,
       id: Number(b.id) || null,
       rate: Math.round(Number(b.rate) * 100),
-      locationEnabled: !!b.locationEnabled,
+      ...Object.fromEntries(caregiverSettings.map(({ key }) => [key, !!b[key]])),
     });
     if (result.code) invitation(result.code);
     else toast('Saved changes');

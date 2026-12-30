@@ -248,6 +248,77 @@ test('Invalid attempts are rate limited and day boundaries follow Phoenix', asyn
   assert.equal(phoenix(Date.parse('2026-12-29T06:59:00Z')).day, '2026-12-28');
 });
 
+test('Only admins may set reminder preferences, and omitted settings are preserved', async (t) => {
+  const { client } = await setup(t);
+  const a = client(),
+    c = client();
+  await a('admin-login', admin);
+  const prefs = { missedCheckInAlerts: false, clockOutReminders: false, locationEnabled: false };
+  await c('login', { ...first, ...(await a('person', { ...person, ...prefs })) });
+  const { user } = await c('state');
+  assert.equal(user.clockOutReminders, false);
+  assert.equal(user.missedCheckInAlerts, undefined);
+  const edit = { ...person, id: user.id };
+  await c('person', { ...edit, missedCheckInAlerts: true }, 403);
+  await a('person', { ...edit, clockOutReminders: 'off' }, 400);
+  await a('person', { ...edit, missedCheckInAlerts: 0 }, 400);
+  await a('person', { ...edit, rate: 2020 });
+  const saved = (await a('state')).people[0];
+  for (const key of Object.keys(prefs)) assert.equal(saved[key], false);
+  await a('person', { ...edit, clockOutReminders: true });
+  const updated = (await a('state')).people[0];
+  assert.equal(updated.clockOutReminders, true);
+  assert.equal(updated.missedCheckInAlerts, false);
+  assert.equal(updated.locationEnabled, false);
+  assert.equal((await c('state')).user.clockOutReminders, true);
+});
+
+test('Turning off missed alerts cancels only the relevant queued email, even after turning them back on', async (t) => {
+  let dispatches = 0;
+  const { client, notifications } = await setup(t, {
+    mailKey: 'testing',
+    dispatch: (cb) => {
+      dispatches++;
+      cb();
+    },
+  });
+  const a = client();
+  await a('admin-login', admin);
+  await a('person', person);
+  await a('person', { ...person, name: 'Test Two', phone: '2025550101' });
+  const people = (await a('state')).people;
+  const day = '2098-04-01';
+  for (const p of people) {
+    assert.ok(p.missedCheckInAlerts && p.clockOutReminders);
+    await a('plan', { day, user: p.id, kind: 'morning', start: '08:00', end: '11:00' });
+  }
+  const cutoff = instant(day, '08:30');
+  notifications.tick(cutoff);
+  const edit = { ...person, id: people[0].id };
+  await a('person', { ...edit, missedCheckInAlerts: false });
+  await a('person', { ...edit, missedCheckInAlerts: true });
+  const inbox = (await a('state')).messages;
+  assert.equal(inbox.length, 2);
+  assert.ok(inbox.find((m) => m.body.includes('Test One')).canceled);
+  const second = inbox.find((m) => m.body.includes('Test Two'));
+  assert.equal(second.canceled, null);
+  const due = cutoff + 900000;
+  notifications.tick(due);
+  assert.equal(dispatches, 1);
+  const pending = () => notifications.mail.exchange('Bearer testing', {}, due).pending.map((m) => m.id);
+  assert.deepEqual(pending(), [second.mail]);
+  await a('person', {
+    ...person,
+    name: 'Test Two',
+    phone: '2025550101',
+    id: people[1].id,
+    missedCheckInAlerts: false,
+  });
+  assert.deepEqual(pending(), []);
+  notifications.tick(due + 3600000);
+  assert.equal(dispatches, 1);
+});
+
 test('Missed shift push at 30 min, email at 45, read receipts cancel individual emails', async (t) => {
   let dispatches = 0;
   const { client, notifications, out } = await setup(t, {

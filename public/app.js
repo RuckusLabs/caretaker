@@ -23,6 +23,7 @@ import {
   requiredTask,
   locationChoice,
   notificationChoice,
+  reminderText,
   recentCare,
   empty,
 } from './common.js';
@@ -529,7 +530,7 @@ Object.assign(ui.actions, {
     const alerts = ui.data.messages;
     modal(
       'Notifications',
-      `<p>${ui.data.user.admin ? 'Open each alert to review it. Missed check-ins, location alerts, urgent feedback and supply requests trigger an email if unopened after 15 minutes.' : 'Get schedule changes and reminders 15 minutes before your shift, at the end, and 15 minutes later if you’re still clocked in.'} Enable only on a personal device. Alerts stay on after sign-out.</p>
+      `<p>${ui.data.user.admin ? 'Open each alert to review it. Missed check-ins, location alerts, urgent feedback and supply requests trigger an email if unopened after 15 minutes.' : reminderText()} Enable only on a personal device. Alerts stay on after sign-out.</p>
       ${
         supported
           ? `<button class="wide secondary" data-action="push" data-value="${enabled ? 'off' : 'on'}">${icon(enabled ? 'bell-off' : 'bell-ring')}${enabled ? 'Turn off on this device' : 'Enable notifications'}</button>`
@@ -552,11 +553,13 @@ Object.assign(ui.actions, {
               ? 'Email sent'
               : a.seen
                 ? 'Opened'
-                : !a.mail
-                  ? 'Unread'
-                  : a.attempts
-                    ? 'Email pending'
-                    : 'Email at ' + time(a.created + 900000);
+                : a.canceled
+                  ? 'Email canceled'
+                  : !a.mail
+                    ? 'Unread'
+                    : a.attempts
+                      ? 'Email pending'
+                      : 'Email at ' + time(a.created + 900000);
             return `<div class="row admin-alert">
               <button class="alert between" data-action="notice" data-id="${a.id}"><span>${!a.seen ? '● ' : ''}${title}<small>${when(a.created)} · ${status}</small></span>${icon('chevron-right')}</button>
               <button class="bare round remove-alert" data-action="deleteNotice" data-id="${a.id}" aria-label="Delete ${title} notification" title="Delete notification">${icon('trash')}</button>
