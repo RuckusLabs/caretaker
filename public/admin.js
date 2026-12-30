@@ -91,6 +91,7 @@ const locations = {
   saved: ['Pin needed', 'attention'],
   pending: ['Checking…', ''],
   admin: ['Admin entry', ''],
+  disabled: ['Location off', ''],
   denied: ['Denied', 'attention'],
   skipped: ['Not shared', ''],
   unavailable: ['Unavailable', 'attention'],
@@ -102,7 +103,7 @@ const distanceText = (ft) =>
 function punchTime(s, phase) {
   const stamp = phase === 'in' ? s.entered : s.exited;
   const status = s.locations?.[phase] || 'unknown';
-  const [label, tone] = locations[status];
+  const [label, tone] = locations[status] || locations.unknown;
   const place = `<span class="row check-place ${tone}">${icon('map-pin')}${label}</span>`;
   const linked = ['inside', 'outside', 'uncertain', 'saved'].includes(status);
   return `<div><small>Clock ${phase}</small><b>${stamp ? time(stamp) : '—'}</b>
@@ -278,7 +279,8 @@ function team() {
         .map(
           (p) => `
     <article><div class="row"><span class="circle">${esc(p.name[0])}</span><div><strong>${esc(p.name)}</strong>
-      <small>${esc(p.phone.replace(/^(\d{3})(\d{3})(\d{4})$/, '($1) $2-$3'))} · ${money(p.rate)}/hr</small></div></div>
+      <small>${esc(p.phone.replace(/^(\d{3})(\d{3})(\d{4})$/, '($1) $2-$3'))} · ${money(p.rate)}/hr</small>
+      ${p.locationEnabled === false ? `<small class="row check-place">${icon('map-pin')} Location checks off</small>` : ''}</div></div>
       <span class="tag ${p.enrolled ? 'Stocked' : ''}">${p.enrolled ? 'PIN set' : p.expires < Date.now() ? 'Invite expired' : 'Invited'}</span>
       <div class="row"><button class="secondary" data-action="reset" data-id="${p.id}">${icon('key-round')}${p.enrolled ? 'Reset PIN' : 'New invite'}</button>
       <button class="secondary" data-action="person" data-id="${p.id}">${icon('pencil')} Edit</button></div></article>`,
@@ -507,6 +509,11 @@ Object.assign(ui.actions, {
       <label>Phone number<input name="phone" type="tel" maxlength="18" placeholder="(555) 555-1234" required value="${esc(p?.phone)}"></label>
       <small>${p ? 'Changing this number resets their PIN.' : 'Last four digits must be unique.'}</small>
       <label>Hourly rate ($)<input name="rate" type="number" step="0.01" min="0" required value="${p ? p.rate / 100 : 0}"></label>
+      <label class="location-setting">
+        <span id="location-label" class="row">${icon('map-pin')} Location checks</span>
+        <input type="checkbox" role="switch" name="locationEnabled" aria-labelledby="location-label" aria-describedby="location-help" ${p?.locationEnabled === false ? '' : 'checked'}>
+        <small id="location-help">Turn off to skip location requests and alerts at clock-in and clock-out.</small>
+      </label>
       ${footer(id ? 'Save changes' : 'Create invitation')}</form>
       ${p ? `<button class="text red" data-action="archive" data-id="${id}">Remove caregiver</button>` : ''}`,
     );
@@ -541,6 +548,7 @@ Object.assign(ui.forms, {
       ...b,
       id: Number(b.id) || null,
       rate: Math.round(Number(b.rate) * 100),
+      locationEnabled: !!b.locationEnabled,
     });
     if (result.code) invitation(result.code);
     else toast('Saved changes');

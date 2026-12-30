@@ -166,7 +166,7 @@ Object.assign(ui.forms, {
     header.innerHTML = brand;
     main.innerHTML = `<section class="card summary"><div class="circle">${icon('check')}</div><h1>Shift complete</h1>
       <p>${cap(result.kind)} shift · ${time(result.entered)} – ${time(result.exited)}</p>
-      <p>${result.receipt}</p><h2>${duration(result.exited - result.entered)}</h2><a href="./" class="primary">Done</a></section>`;
+      ${result.receipt ? `<p>${result.receipt}</p>` : ''}<h2>${duration(result.exited - result.entered)}</h2><a href="./" class="primary">Done</a></section>`;
     setTimeout(() => location.replace('./'), 30000);
   },
 });
@@ -244,12 +244,16 @@ function schedule() {
 }
 function clockControls(phase) {
   const button = phase === 'in' ? 'type="button" data-action="start"' : 'type="submit"';
+  const label = phase === 'in' ? 'Clock in' : ui.data.user.locationEnabled ? 'Continue' : 'Clock out';
   return `<div class="clock-controls">
-    <button class="primary wide" ${button}>${icon(phase === 'in' ? 'clock-3' : 'log-out')} ${phase === 'in' ? 'Clock in' : 'Continue'}</button>
+    <button class="primary wide" ${button}>${icon(phase === 'in' ? 'clock-3' : 'log-out')} ${label}</button>
     <small class="locating" role="status"></small>
   </div>`;
 }
 async function punch(phase, body) {
+  // A caregiver may have left the page open while an admin changed this setting.
+  const { enabled } = await api('location-setting');
+  if (!enabled) return api('clock-' + phase, body);
   const selection = await locationChoice(phase);
   if (!selection) return null;
   const { position } = selection;
@@ -257,6 +261,7 @@ async function punch(phase, body) {
   const progress = $('.clock-controls .locating');
 
   const result = await api('clock-' + phase, { ...body, shareLocation });
+  if (result.locationEnabled === false) return result;
   if (!position) return { ...result, receipt: 'Location not shared' };
   progress.textContent = `Clocked ${phase}. Checking location…`;
   let saved = false;
@@ -476,7 +481,7 @@ Object.assign(ui.actions, {
     if (!result) return;
     const { receipt } = result;
     await refresh();
-    toast('Clocked in · ' + receipt);
+    toast(receipt ? 'Clocked in · ' + receipt : 'Clocked in');
   },
   check({ id }) {
     const s = ui.data.active;

@@ -57,15 +57,22 @@ export function locations(store) {
     });
   }
   // The shift time is committed first. Waiting for GPS must not change hours or block clock-out.
-  function begin(shift, phase, sharing, admin = false) {
-    const status = admin ? 'admin' : sharing === true ? 'pending' : sharing === false ? 'skipped' : 'unknown';
+  function begin(shift, phase, sharing, user) {
+    // The authenticated account controls eligibility, regardless of the device's request.
+    let status = 'unknown';
+    if (user.admin) status = 'admin';
+    else if (user.location_enabled === 0) status = 'disabled';
+    else if (sharing === true) status = 'pending';
+    else if (sharing === false) status = 'skipped';
+    const enabled = status !== 'admin' && status !== 'disabled';
     run(
       'INSERT INTO location_checks(shift,phase,status,needs_review) VALUES(?,?,?,?)',
       shift,
       phase,
       status,
-      Number(!admin),
+      Number(enabled),
     );
+    return enabled;
   }
   function submit(id, b) {
     const now = Date.now();

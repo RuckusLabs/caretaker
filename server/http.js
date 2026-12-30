@@ -54,6 +54,7 @@ export function application(options) {
       return service.state(user, query);
     }
     check(user, 'Please sign in again.', 401);
+    if (get && path === 'location-setting' && !user.admin) return { enabled: !!user.location_enabled };
     if (get && path === 'report') {
       check(user.admin, 'Admin access required.', 403);
       return service.report(query.get('start'), query.get('end'));

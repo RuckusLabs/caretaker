@@ -76,6 +76,86 @@ test('Public website uses scoped sessions, setup key and one-time invitation', a
   await c('login', { ...first, code }, 401);
   await c('login', { ...first, code: reset.code });
 });
+test('Only admins can exempt a caregiver from both location checks and alerts', async (t) => {
+  const { client, store, notifications, out } = await setup(t);
+  const a = client(),
+    c = client(),
+    other = client();
+  await a('admin-login', admin);
+  await c('location-setting', null, 401);
+  await c('login', { ...first, ...(await a('person', { ...person, locationEnabled: false })) });
+  await other('login', {
+    last: '0101',
+    pin: '4567',
+    ...(await a('person', { ...person, name: 'Second', phone: '2025550101' })),
+  });
+  const { user } = await c('state');
+  assert.equal(user.locationEnabled, false);
+  const edit = { ...person, id: user.id };
+  await c('person', { ...edit, locationEnabled: true }, 403);
+  await a('person', { ...edit, locationEnabled: 'false' }, 400);
+  await a('person', { ...edit, rate: 2500 });
+  assert.equal((await a('state')).people.find((p) => p.id === user.id).locationEnabled, false);
+  assert.deepEqual(await c('location-setting'), { enabled: false });
+  assert.deepEqual(await other('location-setting?user=' + user.id), { enabled: true });
+  store.run("INSERT INTO subscriptions VALUES('test',1,'{}')");
+  const { id: shift, locationEnabled } = await c('clock-in', {
+    kind: 'morning',
+    shareLocation: true,
+    locationEnabled: true,
+  });
+  assert.equal(locationEnabled, false);
+  const reading = { shift, latitude: 40, longitude: -70, accuracy: 8, timestamp: Date.now() };
+  await c('location', { ...reading, phase: 'in' }, 409);
+  const { active } = await c('state');
+  await c('task', { shift, id: active.tasks[0].id, done: true });
+  const end = await c('clock-out', { shift, notes: 'Shift complete', shareLocation: false });
+  assert.equal(end.locationEnabled, false);
+  await c('location', { ...reading, phase: 'out' }, 409);
+  const record = (await a('state')).shifts.find((s) => s.id === shift);
+  assert.deepEqual(record.locations, { in: 'disabled', out: 'disabled' });
+  assert.ok(record.tasks[0].done && record.exited);
+  assert.equal(record.notes, 'Shift complete');
+  for (const phase of ['in', 'out']) {
+    const entry = await a('location-details', { shift, phase });
+    assert.equal(entry.needs_review, 0);
+    for (const field of ['latitude', 'longitude', 'accuracy', 'radius', 'distance', 'received'])
+      assert.equal(entry[field], null);
+  }
+  notifications.tick(Date.now() + 20 * 60000);
+  assert.deepEqual(out, []);
+  assert.equal(store.one('SELECT count(*) n FROM outbox').n, 0);
+  await other('clock-in', { kind: 'morning', locationEnabled: false, shareLocation: false });
+  assert.equal((await a('state')).messages[0].kind, 'location_missing');
+  assert.equal(out.length, 1);
+});
+
+test('Location changes cancel outstanding requests and preserve historical readings', async (t) => {
+  const { client, notifications } = await setup(t);
+  const a = client(),
+    c = client();
+  await a('admin-login', admin);
+  await c('login', { ...first, ...(await a('person', person)) });
+  const { user } = await c('state');
+  const setChecks = (locationEnabled) => a('person', { ...person, id: user.id, locationEnabled });
+  const { id: shift } = await c('clock-in', { kind: 'morning', shareLocation: true });
+  const reading = { latitude: 40, longitude: -70, accuracy: 10, timestamp: Date.now() };
+  await setChecks(false);
+  assert.deepEqual(await c('location-setting'), { enabled: false });
+  await c('location', { shift, phase: 'in', ...reading }, 409);
+  await setChecks(true);
+  assert.deepEqual(await c('location-setting'), { enabled: true });
+  await c('location', { shift, phase: 'in', ...reading }, 409);
+  await c('clock-out', { shift, shareLocation: true });
+  assert.deepEqual(await c('location', { shift, phase: 'out', ...reading }), { saved: true });
+  await setChecks(false);
+  notifications.tick(Date.now() + 120000);
+  const state = await a('state');
+  assert.deepEqual(state.shifts[0].locations, { in: 'disabled', out: 'saved' });
+  assert.equal((await a('location-details', { shift, phase: 'out' })).latitude, reading.latitude);
+  assert.deepEqual(state.messages, []);
+});
+
 test('Schedules, both task lists, server time, isolation, shared stock, groceries and historical rates', async (t) => {
   const { client, store } = await setup(t);
   const a = client(),

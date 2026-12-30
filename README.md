@@ -22,7 +22,9 @@ New items go to the top. Purchased items stay below the active list for seven da
 
 Choose **Calendar → Day** or **View full day** on a selected date. Each shift shows its scheduled hours, actual times, notes, unfinished tasks and completed items. The arrows step through adjacent days.
 
-Under **Home location**, an admin enters a private pin or uses their current location while on site, then sets a radius in miles. At clock-in and clock-out the caregiver can explicitly share a single device reading or continue without one. Clock times are recorded independently of location permission, accuracy and network delays collecting that reading. There is no continuous location monitoring.
+Location checks are on by default. To exempt a caregiver, open **Caregivers → Edit**, turn off **Location checks** and save. The same switch is available when adding a caregiver. The app skips location prompts, readings and location alerts at both clock-in and clock-out. The daily view shows **Location off**. Previous readings stay in the shift history. Missed check-ins and shift reminders still work.
+
+Under **Home location**, an admin enters a private pin or uses their current location while on site, then sets a radius in miles. When checks are on, the caregiver can share a single device reading at clock-in and clock-out or continue without one. Clock times are recorded independently of location permission, accuracy and network delays collecting that reading. There is no continuous location monitoring.
 
 The admin can tap the result beneath a clock time to see distance, radius, reported accuracy and coordinates. A reading whose accuracy overlaps the boundary is uncertain. An in-range reading indicates proximity. It cannot prove someone is inside the home. Missing readings, denied permission and admin clock-outs are labeled separately. The first home setup compares any existing unclassified readings. Later changes preserve previous results.
 

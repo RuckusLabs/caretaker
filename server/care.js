@@ -73,6 +73,7 @@ export function care(store, alerts) {
       ),
     };
     if (!user.admin) {
+      status.user.locationEnabled = user.location_enabled !== 0;
       status.announcement = notices.next(user);
       const active = open(user.id);
       status.active = active ? { ...active, tasks: shiftTasks(active) } : null;
@@ -93,8 +94,11 @@ export function care(store, alerts) {
       status.checklists = Object.fromEntries(
         Object.entries(status.templates).map(([kind, items]) => [kind, checklist(items)]),
       );
-      status.people = all(`SELECT id,name,phone,rate,password IS NOT NULL AS enrolled,expires
-        FROM users WHERE admin=0 AND archived=0 ORDER BY name`);
+      status.people = all(`SELECT id,name,phone,rate,password IS NOT NULL AS enrolled,expires,location_enabled
+        FROM users WHERE admin=0 AND archived=0 ORDER BY name`).map(({ location_enabled, ...person }) => ({
+        ...person,
+        locationEnabled: !!location_enabled,
+      }));
       status.schedule = all(
         `SELECT s.*,u.name,w.weekdays,w.until_day FROM schedule s JOIN users u ON u.id=s.user
         LEFT JOIN weekly_series w ON w.id=s.series
@@ -140,7 +144,7 @@ export function care(store, alerts) {
       user.rate,
       now,
     ).lastInsertRowid;
-    location.begin(id, 'in', b.shareLocation);
+    const locationEnabled = location.begin(id, 'in', b.shareLocation, user);
     const settings = routines();
     for (const task of checklist(templates(store)[b.kind])) {
       run(
@@ -152,7 +156,7 @@ export function care(store, alerts) {
         task.required,
       );
     }
-    return { id };
+    return { id, locationEnabled };
   }
   function reorderGroceries({ original, order }) {
     check(Array.isArray(original) && Array.isArray(order), 'Invalid grocery order.');
@@ -317,14 +321,14 @@ export function care(store, alerts) {
         const exited = Date.now();
         const notes = b.notes ? field(b.notes, 3000) : '';
         if (b.urgent) check(notes, 'Enter a note for the urgent alert.');
-        transaction(() => {
+        const locationEnabled = transaction(() => {
           run('UPDATE shifts SET notes=?,exited=? WHERE id=?', notes, exited, shift.id);
-          location.begin(shift.id, 'out', b.shareLocation, user.admin);
+          return location.begin(shift.id, 'out', b.shareLocation, user);
         });
         alerts.checkLocations();
         if (b.urgent && !user.admin)
           alerts.alertAdmin('urgent', 'Urgent shift note from ' + user.name + ' — ' + notes, 'shift-' + shift.id);
-        return { entered: shift.entered, exited, kind: shift.kind };
+        return { entered: shift.entered, exited, kind: shift.kind, locationEnabled };
       }
     } else check(false, 'Action unavailable.', 403);
     return { ok: true };

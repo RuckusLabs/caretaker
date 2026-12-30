@@ -142,6 +142,7 @@ export function openStore(file) {
     )
       db.exec('ALTER TABLE ' + table + ' ADD COLUMN ' + name + ' ' + definition);
   }
+  column('users', 'location_enabled', 'INTEGER NOT NULL DEFAULT 1 CHECK(location_enabled IN (0,1))');
   column('sessions', 'announcement_through', 'INTEGER NOT NULL DEFAULT 0');
   column('announcements', 'persistent', 'INTEGER NOT NULL DEFAULT 0');
   column('messages', 'deleted', 'INTEGER');

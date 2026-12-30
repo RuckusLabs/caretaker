@@ -196,6 +196,12 @@ export function auth(store, options) {
       check(phone.length === 10, 'Use a 10-digit phone number.');
       check(Number.isInteger(b.rate) && b.rate >= 0 && b.rate <= 1000000, 'Check the hourly rate.');
       check(
+        b.locationEnabled === undefined || typeof b.locationEnabled === 'boolean',
+        'Check the location setting.',
+      );
+      // Older admin pages omit this field when editing a name, phone or rate.
+      const enabled = Number(b.locationEnabled ?? current?.location_enabled ?? true);
+      check(
         !one(
           'SELECT 1 FROM users WHERE substr(phone,-4)=? AND archived=0 AND id<>?',
           phone.slice(-4),
@@ -205,10 +211,31 @@ export function auth(store, options) {
         409,
       );
       if (!current) {
-        const id = run('INSERT INTO users(name,phone,rate) VALUES(?,?,?)', name, phone, b.rate).lastInsertRowid;
+        const id = run(
+          'INSERT INTO users(name,phone,rate,location_enabled) VALUES(?,?,?,?)',
+          name,
+          phone,
+          b.rate,
+          enabled,
+        ).lastInsertRowid;
         return invite(id);
       }
-      run('UPDATE users SET name=?,phone=?,rate=? WHERE id=?', name, phone, b.rate, b.id);
+      run(
+        'UPDATE users SET name=?,phone=?,rate=?,location_enabled=? WHERE id=?',
+        name,
+        phone,
+        b.rate,
+        enabled,
+        b.id,
+      );
+      if (current.location_enabled && !enabled) {
+        // Close any outstanding request before a late GPS reading or timeout can arrive.
+        run(
+          `UPDATE location_checks SET status='disabled',needs_review=0
+          WHERE status='pending' AND shift IN (SELECT id FROM shifts WHERE user=?)`,
+          b.id,
+        );
+      }
       return current.phone !== phone ? invite(b.id) : { ok: true };
     });
   }
