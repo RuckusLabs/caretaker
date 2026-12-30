@@ -3,7 +3,23 @@ export const windows = {
   evening: { start: '16:00', end: '20:00' },
 };
 export const supplies = ['Gloves', 'Diapers', 'Wet wipes', 'Groceries'];
-export const optional = { bath: 'Give a bath', sheets: 'Change bed sheets', litter: 'Clean cat litter box' };
+export const optional = {
+  bath: 'Give a bath',
+  sheets: 'Change bed sheets',
+  litter: 'Clean cat litter box',
+  laundry: 'Do laundry',
+};
+// Starting or putting away a load doesn't establish when the wash was done.
+export const laundryLabels = [
+  'laundry',
+  'do laundry',
+  'do the laundry',
+  'wash clothes',
+  'wash the clothes',
+  'wash laundry',
+  'laundry done',
+  'finish laundry',
+];
 // Only match whole task names. Wiping the bathroom or buying litter is not a completion.
 export function activityFor(title) {
   const label = title
@@ -14,6 +30,7 @@ export function activityFor(title) {
   if (/^(give (a |the )?bath|bath|bathe)$/.test(label)) return 'bath';
   if (/^(clean|scoop|change|take out|empty) (the )?(cat )?litter( box)?$/.test(label)) return 'litter';
   if (/^change (the )?(bed )?sheets$/.test(label)) return 'sheets';
+  if (laundryLabels.includes(label)) return 'laundry';
   return null;
 }
 

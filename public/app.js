@@ -26,11 +26,29 @@ import {
   reminderText,
   recentCare,
   empty,
+  content,
+  translationStatus,
 } from './common.js';
 import { admin, loadReport, refreshShiftLabels } from './admin.js';
 import { groceries } from './groceries.js';
+import {
+  spanish,
+  tr,
+  label,
+  shiftTitle,
+  languageFor,
+  selectLanguage,
+  syncPushLanguage,
+  flags,
+} from './language.js';
+import { spanishNotice } from './messages.js';
+import { translateDisplayed, clearTranslations } from './translate.js';
 
 const main = $('main');
+function inboxText(body) {
+  const translated = spanishNotice(body);
+  return translated === body ? content(body) : esc(translated);
+}
 const header = $('header');
 let code = new URLSearchParams(location.hash.slice(1)).get('invite') || '';
 if (code) history.replaceState(null, '', location.pathname);
@@ -41,8 +59,12 @@ let last = '',
   revision = 0,
   timer;
 const adminPath = location.pathname.split('/').at(-1).startsWith('admin');
+languageFor(adminPath);
+if (spanish()) $('.care-loading').lastChild.textContent = 'Abriendo Caretaker…';
 const registration =
-  'serviceWorker' in navigator ? navigator.serviceWorker.register('./sw.js').catch(() => null) : null;
+  'serviceWorker' in navigator
+    ? navigator.serviceWorker.register('./sw.js', { type: 'module' }).catch(() => null)
+    : null;
 const digits = (name, label, secret = false) => `<label class="digits"><span class="sr">${label}</span>
   <input type="${secret ? 'password' : 'text'}" aria-label="${label}" name="${name}" autocomplete="off" inputmode="numeric" maxlength="4" minlength="4" pattern="[0-9]{4}" required data-secret="${secret}">
   ${[0, 1, 2, 3].map(() => '<span class="digit" aria-hidden="true"></span>').join('')}</label>`;
@@ -75,16 +97,17 @@ function login() {
   const setupAdmin = adminPath && setup;
   header.innerHTML =
     brand +
-    `<a class="admin-link" href="${adminPath ? './' : './admin.html'}">${icon(adminPath ? 'arrow-left' : 'shield-check')}${adminPath ? 'Caregiver sign in' : setup ? 'Set up admin' : 'Admin sign in'}</a>`;
+    flags() +
+    `<a class="admin-link" href="${adminPath ? './' : './admin.html'}">${icon(adminPath ? 'arrow-left' : 'shield-check')}${adminPath ? 'Caregiver sign in' : setup ? tr('Set up admin', 'Configurar administrador') : tr('Admin sign in', 'Acceso de admin')}</a>`;
   const title = adminPath
     ? setup
       ? 'Set up admin'
       : 'Admin sign in'
     : last
       ? first
-        ? 'Create your PIN'
-        : 'Enter your PIN'
-      : 'Caregiver check-in';
+        ? tr('Create your PIN', 'Crea tu PIN')
+        : tr('Enter your PIN', 'Ingresa tu PIN')
+      : tr('Caregiver check-in', 'Acceso de cuidadores');
   document.title = title + ' · Caretaker';
   const intro = adminPath
     ? setup
@@ -92,11 +115,19 @@ function login() {
       : 'Manage schedules, checklists and the care team.'
     : last
       ? first
-        ? 'Choose a four-digit PIN to use on future visits.'
-        : 'Sign in with your four-digit PIN for the number ending in ' + last + '.'
-      : 'Enter the last 4 digits of your phone number.';
+        ? tr(
+            'Choose a four-digit PIN to use on future visits.',
+            'Elige un PIN de cuatro dígitos para tus próximas visitas.',
+          )
+        : tr(
+            'Sign in with your four-digit PIN for the number ending in ',
+            'Ingresa tu PIN de cuatro dígitos para el número que termina en ',
+          ) +
+          last +
+          '.'
+      : tr('Enter the last 4 digits of your phone number.', 'Escribe los últimos 4 dígitos de tu teléfono.');
   main.innerHTML = `<div class="entry">
-    <div class="picture" role="img" aria-label="A calico and a fluffy dark tabby sitting together at Elsie’s garden door"></div>
+    <div class="picture" role="img" aria-label="${tr('A calico and a fluffy dark tabby sitting together at Elsie’s garden door', 'Dos gatos, uno tricolor y otro atigrado de pelo largo, en la puerta del jardín de Elsie')}"></div>
     <section class="login-box">
       ${dateLine()}<h1>${title}</h1><p class="intro">${esc(intro)}</p>
       <form data-form="login">
@@ -106,26 +137,27 @@ function login() {
           <label>Password<input type="password" name="password" autocomplete="${setup ? 'new' : 'current'}-password" required ${setup ? 'minlength="12" placeholder="At least 12 characters"' : ''}></label>
           ${setup && keyRequired ? '<label>Server setup key<input type="password" name="setupKey" required></label>' : ''}`
             : last
-              ? `${first && !code ? '<label>Setup code<input name="code" placeholder="8 digits from your admin" inputmode="numeric" pattern="[0-9]{8}" maxlength="8" required></label>' : ''}
-          ${first ? '<strong>New PIN</strong>' : ''}${digits('pin', first ? 'New PIN' : 'PIN', true)}
-          ${first ? '<strong>Confirm PIN</strong>' + digits('confirm', 'Confirm PIN', true) : ''}`
-              : digits('last', 'Last 4 phone digits')
+              ? `${first && !code ? `<label>${tr('Setup code', 'Código de registro')}<input name="code" placeholder="${tr('8 digits from your admin', '8 dígitos del administrador')}" inputmode="numeric" pattern="[0-9]{8}" maxlength="8" required></label>` : ''}
+          ${first ? `<strong>${tr('New PIN', 'Nuevo PIN')}</strong>` : ''}${digits('pin', first ? tr('New PIN', 'Nuevo PIN') : 'PIN', true)}
+          ${first ? `<strong>${tr('Confirm PIN', 'Confirma tu PIN')}</strong>` + digits('confirm', tr('Confirm PIN', 'Confirma tu PIN'), true) : ''}`
+              : digits('last', tr('Last 4 phone digits', 'Últimos 4 dígitos de tu teléfono'))
         }
         <div class="error" role="alert"></div>
-        <button class="primary wide">${setupAdmin ? 'Create admin account' : adminPath ? 'Sign in' : last ? (first ? 'Save PIN and sign in' : 'Sign in') : 'Continue'}${icon('arrow-right')}</button>
+        <button class="primary wide">${setupAdmin ? 'Create admin account' : adminPath ? 'Sign in' : last ? (first ? tr('Save PIN and sign in', 'Guardar PIN e ingresar') : tr('Sign in', 'Ingresar')) : tr('Continue', 'Continuar')}${icon('arrow-right')}</button>
       </form>
       ${
         adminPath
           ? ''
           : last
-            ? `<button class="text" data-action="back">${icon('arrow-left')} Use a different number</button>`
-            : `<div class="help">${icon('lock-keyhole')}<span><b>First time?</b> ${code ? 'Your invitation is ready. Create your PIN next.' : 'You’ll set up a PIN with your invitation.'}</span></div>`
+            ? `<button class="text" data-action="back">${icon('arrow-left')} ${tr('Use a different number', 'Usar otro número')}</button>`
+            : `<div class="help">${icon('lock-keyhole')}<span><b>${tr('First time?', '¿Primera vez?')}</b> ${code ? tr('Your invitation is ready. Create your PIN next.', 'Tu invitación está lista. Ahora crea tu PIN.') : tr('You’ll set up a PIN with your invitation.', 'Con tu invitación podrás crear tu PIN.')}</span></div>`
       }
     </section></div>`;
   if (last) main.querySelector('input')?.focus({ preventScroll: true });
   fitLogin();
 }
 document.addEventListener('input', (e) => {
+  if (e.target.matches('input,select,textarea')) e.target.setCustomValidity('');
   if (!e.target.matches('.digits input')) return;
   const input = e.target;
   input.value = input.value.replace(/\D/g, '');
@@ -135,6 +167,18 @@ document.addEventListener('input', (e) => {
   });
   if (input.name === 'pin' && first && input.value.length === 4) $('[name="confirm"]').focus();
 });
+// Native validation otherwise follows the browser UI language, even after switching.
+document.addEventListener(
+  'invalid',
+  (e) => {
+    if (!spanish()) return;
+    const field = e.target;
+    if (field.matches('.digits input')) field.setCustomValidity('Escribe los cuatro dígitos.');
+    else if (field.name === 'code') field.setCustomValidity('Escribe los ocho dígitos del código.');
+    else if (field.validity.valueMissing) field.setCustomValidity('Completa este campo.');
+  },
+  true,
+);
 Object.assign(ui.forms, {
   async login(b) {
     if (adminPath) await api('admin-login', b);
@@ -145,17 +189,26 @@ Object.assign(ui.forms, {
       login();
       return;
     } else {
-      if (first && b.pin !== b.confirm) throw new Error('The PINs don’t match. Please try again.');
+      if (first && b.pin !== b.confirm)
+        throw new Error(
+          tr('The PINs don’t match. Please try again.', 'Los PIN no coinciden. Vuelve a intentarlo.'),
+        );
       await api('login', { last, pin: b.pin, code: b.code || code });
     }
     last = code = '';
     await refresh();
   },
   async stock(b) {
-    await ui.save('stock', b, 'Supply updated');
+    await ui.save('stock', b, tr('Supply updated', 'Suministro actualizado'));
   },
   async feedback(b) {
-    await ui.save('feedback', b, b.category === 'normal' ? 'Feedback saved' : 'Admin alert queued');
+    await ui.save(
+      'feedback',
+      b,
+      b.category === 'normal'
+        ? tr('Feedback saved', 'Comentario guardado')
+        : tr('Admin alert queued', 'Aviso al administrador en cola'),
+    );
   },
   async finish(b) {
     const result = await punch('out', { shift: ui.data.active.id, notes: b.notes.trim(), urgent: !!b.urgent });
@@ -164,10 +217,12 @@ Object.assign(ui.forms, {
     await api('logout', {});
     clearInterval(timer);
     ui.data = null;
+    clearTranslations();
     header.innerHTML = brand;
-    main.innerHTML = `<section class="card summary"><div class="circle">${icon('check')}</div><h1>Shift complete</h1>
-      <p>${cap(result.kind)} shift · ${time(result.entered)} – ${time(result.exited)}</p>
-      ${result.receipt ? `<p>${result.receipt}</p>` : ''}<h2>${duration(result.exited - result.entered)}</h2><a href="./" class="primary">Done</a></section>`;
+    document.title = tr('Shift complete', 'Turno terminado') + ' · Caretaker';
+    main.innerHTML = `<section class="card summary"><div class="circle">${icon('check')}</div><h1>${tr('Shift complete', 'Turno terminado')}</h1>
+      <p>${shiftTitle(result.kind)} · ${time(result.entered)} – ${time(result.exited)}</p>
+      ${result.receipt ? `<p>${result.receipt}</p>` : ''}<h2>${duration(result.exited - result.entered)}</h2><a href="./" class="primary">${tr('Done', 'Listo')}</a></section>`;
     setTimeout(() => location.replace('./'), 30000);
   },
 });
@@ -184,39 +239,37 @@ function nav() {
         ['report', 'Hours & pay'],
       ]
     : [
-        ['shift', 'My shift'],
-        ['schedule', 'Schedule'],
-        ['house', 'Household'],
+        ['shift', tr('My shift', 'Mi turno')],
+        ['schedule', tr('Schedule', 'Horario')],
+        ['house', tr('Household', 'Hogar')],
       ];
   if (!tabs.some((t) => t[0] === ui.tab)) ui.tab = tabs[0][0];
   document.title = tabs.find((t) => t[0] === ui.tab)[1] + ' · Caretaker';
   header.innerHTML =
     brand +
     `<nav>${tabs.map(([id, title]) => `<button class="${ui.tab === id ? 'selected' : ''}" data-action="tab" data-value="${id}" ${ui.tab === id ? 'aria-current="page"' : ''}>${title}</button>`).join('')}</nav>
-    <div class="row account"><button data-action="notifications" class="round secondary ${d.messages.some((m) => !m.seen) ? 'unread' : ''}" aria-label="Notifications">${icon('bell')}</button>
-    <button class="secondary" data-action="logout" aria-label="Sign out">${icon('log-out')}<span>Sign out</span></button></div>`;
+    <div class="row account">${flags()}<button data-action="notifications" class="round secondary ${d.messages.some((m) => !m.seen) ? 'unread' : ''}" aria-label="${tr('Notifications', 'Notificaciones')}">${icon('bell')}</button>
+    <button class="secondary" data-action="logout" aria-label="${tr('Sign out', 'Cerrar sesión')}">${icon('log-out')}<span>${tr('Sign out', 'Cerrar sesión')}</span></button></div>`;
 }
 
 function overview() {
   const d = ui.data;
-  return `<section class="card overview"><div class="between row"><h2>Household</h2>${ui.tab !== 'house' ? `<button class="text" data-action="tab" data-value="house">View all ${icon('arrow-up-right')}</button>` : ''}</div>
+  return `<section class="card overview"><div class="between row"><h2>${tr('Household', 'Hogar')}</h2>${ui.tab !== 'house' ? `<button class="text" data-action="tab" data-value="house">${tr('View all', 'Ver todo')} ${icon('arrow-up-right')}</button>` : ''}</div>
     ${recentCare()}
-    <div class="last-sheets row">${icon('bed-double')}<span>Sheets changed</span>
-    <b>${d.latest.sheets ? when(d.latest.sheets.done) : 'No record'}</b></div>
-    <h3>Supply levels</h3>
+    <h3>${tr('Supply levels', 'Suministros')}</h3>
     ${d.supplies
       .map((item) => {
         const record = d.stock.find((r) => r.item === item);
-        return `<button class="stock-row" data-action="stock" data-value="${item}"><span>${item}
+        return `<button class="stock-row" data-action="stock" data-value="${item}"><span>${label(item)}
         ${record ? `<small>${when(record.updated)} · ${esc(record.name)}</small>` : ''}
-        ${record?.note ? `<small class="note">${esc(record.note)}</small>` : ''}</span>
-        <span class="tag ${record?.level || ''}">${record?.level || 'Update'}</span>${icon('chevron-right')}</button>`;
+        ${record?.note ? `<small class="note">${content(record.note)}</small>` : ''}</span>
+        <span class="tag ${record?.level || ''}">${label(record?.level || 'Update')}</span>${icon('chevron-right')}</button>`;
       })
       .join('')}
-    ${d.user.admin ? '' : '<button class="secondary wide" data-action="feedback" data-value="supply">Request supplies</button>'}</section>`;
+    ${d.user.admin ? '' : `<button class="secondary wide" data-action="feedback" data-value="supply">${tr('Request supplies', 'Pedir suministros')}</button>`}</section>`;
 }
 function household() {
-  return `<div class="page-title">${dateLine()}<h1>Household</h1></div><div class="columns equal">${overview()}${groceries()}</div>`;
+  return `<div class="page-title">${dateLine()}<h1>${tr('Household', 'Hogar')}</h1></div><div class="columns equal">${overview()}${groceries()}</div>`;
 }
 
 function plans(list) {
@@ -225,27 +278,32 @@ function plans(list) {
       .map(
         (
           p,
-        ) => `<div class="plan-row"><div><strong>${shortDay(p.day)}</strong><small>${range(p)}${p.series ? ' · Weekly' : ''}</small></div>
-    ${shiftTag(p.kind)}${p.entered ? `<small>${p.exited ? 'Complete' : 'In progress'}</small>` : ''}</div>`,
+        ) => `<div class="plan-row"><div><strong>${shortDay(p.day)}</strong><small>${range(p)}${p.series ? tr(' · Weekly', ' · Semanal') : ''}</small></div>
+    ${shiftTag(p.kind)}${p.entered ? `<small>${p.exited ? tr('Complete', 'Terminado') : tr('In progress', 'En curso')}</small>` : ''}</div>`,
       )
-      .join('') || empty('No shifts scheduled.')
+      .join('') || empty(tr('No shifts scheduled.', 'No hay turnos programados.'))
   );
 }
 function schedule() {
-  return `<div class="page-title">${dateLine()}<h1>My schedule</h1></div><div class="columns equal">
-    <section class="card"><h2>Upcoming shifts</h2>${plans(ui.data.schedule.filter((p) => !p.exited))}</section>
-    <section class="card"><h2>Recent shifts</h2>${
+  return `<div class="page-title">${dateLine()}<h1>${tr('My schedule', 'Mi horario')}</h1></div><div class="columns equal">
+    <section class="card"><h2>${tr('Upcoming shifts', 'Próximos turnos')}</h2>${plans(ui.data.schedule.filter((p) => !p.exited))}</section>
+    <section class="card"><h2>${tr('Recent shifts', 'Turnos recientes')}</h2>${
       ui.data.history
         .map(
           (s) => `<div class="plan-row"><div><strong>${shortDay(s.day)}</strong>
         <small>${time(s.entered)} – ${time(s.exited)}</small></div>${shiftTag(s.kind)}<b>${duration(s.exited - s.entered)}</b></div>`,
         )
-        .join('') || empty('No shifts completed yet.')
+        .join('') || empty(tr('No shifts completed yet.', 'Aún no hay turnos terminados.'))
     }</section></div>`;
 }
 function clockControls(phase) {
   const button = phase === 'in' ? 'type="button" data-action="start"' : 'type="submit"';
-  const label = phase === 'in' ? 'Clock in' : ui.data.user.locationEnabled ? 'Continue' : 'Clock out';
+  const label =
+    phase === 'in'
+      ? tr('Clock in', 'Registrar entrada')
+      : ui.data.user.locationEnabled
+        ? tr('Continue', 'Continuar')
+        : tr('Clock out', 'Registrar salida');
   return `<div class="clock-controls">
     <button class="primary wide" ${button}>${icon(phase === 'in' ? 'clock-3' : 'log-out')} ${label}</button>
     <small class="locating" role="status"></small>
@@ -263,8 +321,11 @@ async function punch(phase, body) {
 
   const result = await api('clock-' + phase, { ...body, shareLocation });
   if (result.locationEnabled === false) return result;
-  if (!position) return { ...result, receipt: 'Location not shared' };
-  progress.textContent = `Clocked ${phase}. Checking location…`;
+  if (!position) return { ...result, receipt: tr('Location not shared', 'Ubicación no compartida') };
+  progress.textContent = tr(
+    `Clocked ${phase}. Checking location…`,
+    `${phase === 'in' ? 'Entrada' : 'Salida'} registrada. Verificando ubicación…`,
+  );
   let saved = false;
   try {
     const reading = await position;
@@ -278,7 +339,12 @@ async function punch(phase, body) {
   } catch {
     // The clock event is already saved. Do not prompt the caregiver to clock in or out again.
   }
-  return { ...result, receipt: saved ? 'Location saved' : 'Location unavailable' };
+  return {
+    ...result,
+    receipt: saved
+      ? tr('Location saved', 'Ubicación guardada')
+      : tr('Location unavailable', 'Ubicación no disponible'),
+  };
 }
 
 function ready() {
@@ -287,17 +353,17 @@ function ready() {
   const next = due.find((p) => d.time < p.end) || due[0];
   if (!choice) choice = next?.kind || (d.time < '14:30' ? 'morning' : 'evening');
   return `<div class="card ready"><div class="banner"></div><div class="inset">
-    <h2>Choose your shift</h2><div class="split shifts">
+    <h2>${tr('Choose your shift', 'Elige tu turno')}</h2><div class="split shifts">
       ${Object.entries(d.windows)
         .map(([key, window]) => {
           const booked = due.find((p) => p.kind === key);
           return `<button type="button" data-action="choose" data-value="${key}" aria-pressed="${choice === key}">
-          <span class="row">${kindIcon(key)}${cap(key)}</span><small>${range(booked || window)}</small>
-          ${booked ? '<small>Scheduled</small>' : ''}</button>`;
+          <span class="row">${kindIcon(key)}${label(cap(key))}</span><small>${range(booked || window)}</small>
+          ${booked ? `<small>${tr('Scheduled', 'Programado')}</small>` : ''}</button>`;
         })
         .join('')}</div>
     ${clockControls('in')}
-    </div></div><div class="card"><h2>Next shifts</h2>${plans(d.schedule.filter((p) => !p.entered).slice(0, 3))}</div>`;
+    </div></div><div class="card"><h2>${tr('Next shifts', 'Próximos turnos')}</h2>${plans(d.schedule.filter((p) => !p.entered).slice(0, 3))}</div>`;
 }
 
 let shownShift;
@@ -306,20 +372,26 @@ function routinePrompt(s) {
   const due = s.tasks.filter((t) => t.scheduled && !t.done && !t.covered);
   if (!due.length) return;
   shownShift = s.id;
+  showReminders(due, s.day);
+  onReminderClosed(s);
+}
+function showReminders(due, day) {
   modal(
-    'Today’s care reminders',
-    `<p>${dayLabel(s.day)}</p>
+    tr('Today’s care reminders', 'Recordatorios de hoy'),
+    `${flags()}<p>${dayLabel(day)}</p>
     ${due
       .map(
         (
           t,
         ) => `<div class="reminder row"><span class="circle">${icon(t.activity === 'bath' ? 'bath' : 'bed-double')}</span>
-      <strong>${esc(t.title)}</strong></div>`,
+      <strong>${content(t.title)}</strong></div>`,
       )
       .join('')}
-    <p>Check off each task after you finish it. Everyone will see when it was done.</p>
-    <button class="primary wide" data-action="close">View checklist ${icon('arrow-right')}</button>`,
+    <p>${tr('Check off each task after you finish it. Everyone will see when it was done.', 'Marca cada tarea al terminarla. Todos verán cuándo se hizo.')}</p>
+    <button class="primary wide" data-action="close">${tr('View checklist', 'Ver tareas')} ${icon('arrow-right')}</button>`,
   );
+}
+function onReminderClosed(s) {
   dialog.addEventListener(
     'close',
     () => {
@@ -336,32 +408,32 @@ function active(s) {
   const done = tasks.filter((t) => t.done || t.covered).length;
   const previous = (t) => {
     const log = ui.data.latest[t.activity];
-    return !t.done && log && ['bath', 'litter'].includes(t.activity)
-      ? `<small class="last-by">Last done by ${esc(log.name)} · ${when(log.done)}</small>`
+    return !t.done && log && ['bath', 'litter', 'sheets', 'laundry'].includes(t.activity)
+      ? `<small class="last-by">${tr('Last done by', 'Última vez por')} ${esc(log.name)} · ${when(log.done)}</small>`
       : '';
   };
   const task = (t) =>
     t.covered
-      ? `<div class="task done"><span class="box">${icon('check')}</span><span>${esc(t.title)}<small>Logged by ${esc(t.covered.name)}</small></span><small>${time(t.covered.done)}</small></div>`
+      ? `<div class="task done"><span class="box">${icon('check')}</span><span>${content(t.title)}<small>${tr('Logged by', 'Registrado por')} ${esc(t.covered.name)}</small></span><small>${time(t.covered.done)}</small></div>`
       : `<button class="task ${t.done ? 'done' : ''}" role="checkbox" aria-checked="${!!t.done}" data-action="check" data-id="${t.id}">
-    <span class="box">${t.done ? icon('check') : ''}</span><span>${esc(t.title)}${previous(t)}</span>
-    <small>${t.done ? time(t.done) : t.scheduled ? 'Due today' : ''}</small></button>`;
-  return `<section class="card work"><div class="row between"><div><div class="row">${kindIcon(s.kind)}<h2>${cap(s.kind)} shift</h2></div>
-    <small>Clocked in at ${time(s.entered)}</small></div><strong id="elapsed"></strong></div>
-    <div class="row between"><h3>Checklist</h3><span>${done} of ${tasks.length}</span></div>
+    <span class="box">${t.done ? icon('check') : ''}</span><span>${content(t.title)}${previous(t)}</span>
+    <small>${t.done ? time(t.done) : t.scheduled ? tr('Due today', 'Para hoy') : ''}</small></button>`;
+  return `<section class="card work"><div class="row between"><div><div class="row">${kindIcon(s.kind)}<h2>${shiftTitle(s.kind)}</h2></div>
+    <small>${tr('Clocked in at', 'Entrada a las')} ${time(s.entered)}</small></div><strong id="elapsed"></strong></div>
+    <div class="row between"><h3>${tr('Checklist', 'Lista de tareas')}</h3><span>${done} ${tr('of', 'de')} ${tasks.length}</span></div>
     <progress value="${done}" max="${tasks.length}"></progress>
     ${tasks.map(task).join('')}
-    ${s.tasks.some((t) => !requiredTask(t)) ? '<h3>As needed</h3><p>Check these off to share your name and the time with the household.</p>' : ''}
+    ${s.tasks.some((t) => !requiredTask(t)) ? `<h3>${tr('As needed', 'Cuando sea necesario')}</h3><p>${tr('Check these off to share your name and the time with the household.', 'Cuando marques estas tareas, el equipo verá tu nombre y la hora.')}</p>` : ''}
     ${s.tasks
       .filter((t) => !requiredTask(t))
       .map(task)
       .join('')}
-    <button class="primary wide" data-action="finish">${icon('log-out')} Clock out</button></section>`;
+    <button class="primary wide" data-action="finish">${icon('log-out')} ${tr('Clock out', 'Registrar salida')}</button></section>`;
 }
 function shift() {
   const d = ui.data;
-  return `<div class="page-title row between"><div>${dateLine()}<h1>Hello, ${esc(d.user.name.split(' ')[0])}</h1></div>
-      <button class="secondary" data-action="feedback">${icon('clipboard-list')} Send feedback</button></div>
+  return `<div class="page-title row between"><div>${dateLine()}<h1>${tr('Hello,', 'Hola,')} ${esc(d.user.name.split(' ')[0])}</h1></div>
+      <button class="secondary" data-action="feedback">${icon('clipboard-list')} ${tr('Send feedback', 'Enviar mensaje')}</button></div>
     <div class="columns"><div class="stack">${d.active ? active(d.active) : ready()}</div>${overview()}</div>`;
 }
 function tick() {
@@ -379,15 +451,21 @@ function signInPrompts() {
   const message = ui.data.announcement;
   if (!message || presented === message.id) return routinePrompt(ui.data.active);
   presented = message.id;
+  showAnnouncement(message);
+  onAnnouncementClosed(message);
+}
+function showAnnouncement(message) {
   modal(
-    'Announcement',
-    `<div class="announcement">
+    tr('Announcement', 'Aviso'),
+    `${flags()}<div class="announcement">
     <span class="circle">${icon('megaphone')}</span>
-    <small>From your admin · ${message.persistent ? 'Every sign-in' : when(message.created)}</small>
-    <h3>${esc(message.title)}</h3>
-    <p class="note">${esc(message.body)}</p>
-    <button class="primary wide" data-action="acknowledge" data-id="${message.id}">Got it</button></div>`,
+    <small>${tr('From your admin ·', 'Del administrador ·')} ${message.persistent ? tr('Every sign-in', 'Cada inicio de sesión') : when(message.created)}</small>
+    <h3>${content(message.title)}</h3>
+    <p class="note">${content(message.body)}</p>${translationStatus()}
+    <button class="primary wide" data-action="acknowledge" data-id="${message.id}">${tr('Got it', 'Entendido')}</button></div>`,
   );
+}
+function onAnnouncementClosed(message) {
   // Closing without acknowledging leaves it for the next sign-in, but let
   // other messages through during this one.
   dialog.addEventListener(
@@ -406,12 +484,17 @@ function signInPrompts() {
 }
 function draw() {
   clearInterval(timer);
+  languageFor(ui.data.user ? ui.data.user.admin : adminPath);
   if (!ui.data.user) return login();
   document.body.className = 'signed';
   document.body.style.removeProperty('--login-height');
   nav();
   main.innerHTML =
     ui.tab === 'house' ? household() : ui.data.user.admin ? admin() : ui.tab === 'schedule' ? schedule() : shift();
+  if (spanish()) {
+    main.insertAdjacentHTML('beforeend', translationStatus());
+    translateDisplayed(main);
+  }
   if (ui.tab === 'report') loadReport();
   if (ui.tab === 'shift') signInPrompts();
   tick();
@@ -434,6 +517,7 @@ async function refresh(quiet = false) {
   ui.day ||= data.day;
   ui.month ||= data.day?.slice(0, 7);
   draw();
+  if (!quiet && !data.user?.admin) syncPushLanguage();
   if (data.user?.admin && (location.hash === '#alerts' || /^#notice=\d+$/.test(location.hash))) {
     const id = Number(location.hash.split('=')[1]);
     history.replaceState(null, '', location.pathname);
@@ -453,6 +537,28 @@ ui.save = async (path, b, message) => {
 
 Object.assign(ui.actions, {
   close: () => dialog.close(),
+  language({ value }) {
+    if (ui.data?.user?.admin || value === document.documentElement.lang.split('-')[0]) return;
+    const values = [...main.querySelectorAll('input[name]')].map((input) => [input.name, input.value]);
+    selectLanguage(value);
+    if (!spanish()) clearTranslations();
+    draw();
+    for (const [name, text] of values) {
+      const input = main.querySelector(`input[name="${name}"]`);
+      if (!input) continue;
+      input.value = text;
+      if (text) input.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    if (dialog.open && $('.announcement')) showAnnouncement(ui.data.announcement);
+    else if (dialog.open && $('.reminder'))
+      showReminders(
+        ui.data.active.tasks.filter((t) => t.scheduled && !t.done && !t.covered),
+        ui.data.active.day,
+      );
+    (dialog.open ? dialog : header)
+      .querySelector(`[data-action="language"][data-value="${value}"]`)
+      ?.focus({ preventScroll: true });
+  },
   async acknowledge({ id }) {
     await api('acknowledge', { id: Number(id) });
     ui.data.announcement = null;
@@ -466,6 +572,7 @@ Object.assign(ui.actions, {
   },
   async logout() {
     await api('logout', {});
+    clearTranslations();
     location.replace(ui.data.user.admin ? './admin.html' : './');
   },
   tab({ value }) {
@@ -482,7 +589,9 @@ Object.assign(ui.actions, {
     if (!result) return;
     const { receipt } = result;
     await refresh();
-    toast(receipt ? 'Clocked in · ' + receipt : 'Clocked in');
+    toast(
+      receipt ? tr('Clocked in · ', 'Entrada registrada · ') + receipt : tr('Clocked in', 'Entrada registrada'),
+    );
   },
   check({ id }) {
     const s = ui.data.active;
@@ -491,35 +600,35 @@ Object.assign(ui.actions, {
   },
   feedback({ value }) {
     modal(
-      'Message the admin',
+      tr('Message the admin', 'Mensaje al administrador'),
       `<form data-form="feedback">
-      <label>Type<select name="category">
-        <option value="normal">Feedback</option><option value="urgent">Urgent feedback</option>
-        <option value="supply" ${value === 'supply' ? 'selected' : ''}>Supply request</option></select></label>
-      <label>Message<textarea name="message" maxlength="2000" rows="4" required></textarea></label>
-      <small>Urgent feedback and supply requests alert the admin now. If unopened after 15 minutes, we’ll also send an email.</small>
-      ${footer('Send to admin')}</form>`,
+      <label>${tr('Type', 'Tipo')}<select name="category">
+        <option value="normal">${tr('Feedback', 'Comentario')}</option><option value="urgent">${tr('Urgent feedback', 'Mensaje urgente')}</option>
+        <option value="supply" ${value === 'supply' ? 'selected' : ''}>${tr('Supply request', 'Solicitud de suministros')}</option></select></label>
+      <label>${tr('Message', 'Mensaje')}<textarea name="message" maxlength="2000" rows="4" required></textarea></label>
+      <small>${tr('Urgent feedback and supply requests alert the admin now. If unopened after 15 minutes, we’ll also send an email.', 'Los mensajes urgentes y las solicitudes de suministros avisan al administrador de inmediato. Si no abre el aviso en 15 minutos, también recibirá un correo.')}</small>
+      ${footer(tr('Send to admin', 'Enviar'))}</form>`,
     );
   },
   finish() {
     const count = ui.data.active.tasks.filter((t) => requiredTask(t) && !t.done && !t.covered).length;
     modal(
-      'Clock out?',
-      `<form data-form="finish"><p>${count ? count + ' unfinished task' + (count === 1 ? '' : 's') + ' will stay unchecked. ' : ''}Your checklist will be saved and you’ll be signed out.</p>
-      <label>Shift notes (optional)<textarea maxlength="3000" name="notes" rows="4" placeholder="Anything your admin should know?"></textarea></label>
-      <label class="row"><input type="checkbox" name="urgent">Urgent feedback · Alert the admin</label>${clockControls('out')}</form>`,
+      tr('Clock out?', '¿Registrar salida?'),
+      `<form data-form="finish"><p>${count ? tr(count + ' unfinished task' + (count === 1 ? '' : 's') + ' will stay unchecked. ', count === 1 ? 'Quedará 1 tarea sin marcar. ' : `Quedarán ${count} tareas sin marcar. `) : ''}${tr('Your checklist will be saved and you’ll be signed out.', 'Se guardará tu lista de tareas y se cerrará tu sesión.')}</p>
+      <label>${tr('Shift notes (optional)', 'Notas del turno (opcional)')}<textarea maxlength="3000" name="notes" rows="4" placeholder="${tr('Anything your admin should know?', '¿Algo que deba saber el administrador?')}"></textarea></label>
+      <label class="row"><input type="checkbox" name="urgent">${tr('Urgent feedback · Alert the admin', 'Urgente · Avisar al administrador')}</label>${clockControls('out')}</form>`,
     );
   },
   stock({ value }) {
     const record = ui.data.stock.find((r) => r.item === value);
     modal(
-      value,
+      label(value),
       `<form data-form="stock"><input type="hidden" name="item" value="${value}">
-      <label>Stock level<select name="level" required><option value="">Choose a level</option>
-      ${['Stocked', 'Low', 'Out'].map((l) => `<option ${record?.level === l ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
-      <label>Quantity or notes (optional)<input maxlength="140" name="note" placeholder="e.g. 2 packs left" value="${esc(record?.note)}"></label>
-      ${ui.data.user.admin ? '' : '<small>Marking a supply Low or Out alerts the admin.</small>'}
-      ${record ? `<p>Last updated by ${esc(record.name)} ${when(record.updated)}</p>` : ''}${footer('Update stock')}</form>`,
+      <label>${tr('Stock level', 'Cantidad disponible')}<select name="level" required><option value="">${tr('Choose a level', 'Elige una opción')}</option>
+      ${['Stocked', 'Low', 'Out'].map((l) => `<option value="${l}" ${record?.level === l ? 'selected' : ''}>${label(l)}</option>`).join('')}</select></label>
+      <label>${tr('Quantity or notes (optional)', 'Cantidad o notas (opcional)')}<input maxlength="140" name="note" placeholder="${tr('e.g. 2 packs left', 'Por ejemplo, quedan 2 paquetes')}" value="${esc(record?.note)}"></label>
+      ${ui.data.user.admin ? '' : `<small>${tr('Marking a supply Low or Out alerts the admin.', 'Si eliges «Queda poco» o «Agotado», se avisará al administrador.')}</small>`}
+      ${spanish() && record?.note ? `<p class="note">${content(record.note)}</p>` : ''}${record ? `<p>${tr('Last updated by', 'Último cambio por')} ${esc(record.name)} ${when(record.updated)}</p>` : ''}${footer(tr('Update stock', 'Guardar cambios'))}</form>`,
     );
   },
   async notifications() {
@@ -529,18 +638,18 @@ Object.assign(ui.actions, {
     const supported = reg?.pushManager && 'Notification' in window;
     const alerts = ui.data.messages;
     modal(
-      'Notifications',
-      `<p>${ui.data.user.admin ? 'Open each alert to review it. Missed check-ins, location alerts, urgent feedback and supply requests trigger an email if unopened after 15 minutes.' : reminderText()} Enable only on a personal device. Alerts stay on after sign-out.</p>
+      tr('Notifications', 'Notificaciones'),
+      `<p>${ui.data.user.admin ? 'Open each alert to review it. Missed check-ins, location alerts, urgent feedback and supply requests trigger an email if unopened after 15 minutes.' : reminderText()} ${tr('Enable only on a personal device. Alerts stay on after sign-out.', 'Activa los avisos solo en tu dispositivo personal. Seguirán activos al cerrar sesión.')}</p>
       ${
         supported
-          ? `<button class="wide secondary" data-action="push" data-value="${enabled ? 'off' : 'on'}">${icon(enabled ? 'bell-off' : 'bell-ring')}${enabled ? 'Turn off on this device' : 'Enable notifications'}</button>`
-          : '<p>On iPhone or iPad, add Caretaker to your Home Screen and open it there. Other devices need a browser that supports web push.</p>'
+          ? `<button class="wide secondary" data-action="push" data-value="${enabled ? 'off' : 'on'}">${icon(enabled ? 'bell-off' : 'bell-ring')}${enabled ? tr('Turn off on this device', 'Desactivar en este dispositivo') : tr('Enable notifications', 'Activar notificaciones')}</button>`
+          : `<p>${tr('On iPhone or iPad, add Caretaker to your Home Screen and open it there. Other devices need a browser that supports web push.', 'En iPhone o iPad, agrega Caretaker a la pantalla de inicio y ábrelo desde allí. En otros dispositivos, usa un navegador compatible con notificaciones.')}</p>`
       }
-      <h3>Recent updates</h3>${
+      <h3>${tr('Recent updates', 'Avisos recientes')}</h3>${
         alerts
           .map((a) => {
             if (!ui.data.user.admin)
-              return `<div class="alert">${esc(a.body)}<small>${when(a.created)}</small></div>`;
+              return `<div class="alert">${spanish() ? inboxText(a.body) : esc(a.body)}<small>${when(a.created)}</small></div>`;
             const title =
               {
                 urgent: 'Urgent feedback',
@@ -565,7 +674,7 @@ Object.assign(ui.actions, {
               <button class="bare round remove-alert" data-action="deleteNotice" data-id="${a.id}" aria-label="Delete ${title} notification" title="Delete notification">${icon('trash')}</button>
             </div>`;
           })
-          .join('') || empty('You’re all caught up.')
+          .join('') || empty(tr('You’re all caught up.', 'No hay novedades.'))
       }`,
     );
     if (!ui.data.user.admin) {
@@ -627,7 +736,12 @@ Object.assign(ui.actions, {
       const permission = await notificationChoice(ui.data.user.admin);
       if (permission === null) return;
       if (permission !== 'granted')
-        throw new Error('To enable notifications later, allow them in your browser or device settings.');
+        throw new Error(
+          tr(
+            'To enable notifications later, allow them in your browser or device settings.',
+            'Para activar las notificaciones más tarde, permítelas en los ajustes del navegador o del dispositivo.',
+          ),
+        );
     }
     const reg = await navigator.serviceWorker.ready;
     const current = await reg.pushManager.getSubscription();
@@ -635,13 +749,13 @@ Object.assign(ui.actions, {
       const sub =
         current ||
         (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: ui.data.pushKey }));
-      await ui.save('subscribe', sub.toJSON(), 'Notifications enabled');
+      await ui.save('subscribe', sub.toJSON(), tr('Notifications enabled', 'Notificaciones activadas'));
     } else if (current) {
       await api('subscribe', { endpoint: current.endpoint, disable: true });
       await current.unsubscribe();
       dialog.close();
       await refresh();
-      toast('Notifications turned off');
+      toast(tr('Notifications turned off', 'Notificaciones desactivadas'));
     }
   },
 });
@@ -655,10 +769,11 @@ async function handle(button, action) {
   try {
     await action();
   } catch (err) {
-    const message =
-      err.message === 'Failed to fetch'
+    const message = label(
+      err.message === 'Failed to fetch' || err.message === 'Load failed'
         ? 'Connection lost. Reconnect and refresh to check what was saved.'
-        : err.message;
+        : err.message,
+    );
     if (error?.isConnected && (dialog.open || !dialog.contains(error))) error.textContent = message;
     else toast(message);
   } finally {
@@ -687,7 +802,9 @@ function poll() {
     $('input[name="title"]')?.value
   )
     return;
-  refresh(true).catch(() => toast('Couldn’t refresh. Check your connection.'));
+  refresh(true).catch(() =>
+    toast(tr('Couldn’t refresh. Check your connection.', 'No se pudo actualizar. Revisa tu conexión.')),
+  );
 }
 setInterval(poll, 30000);
 document.addEventListener('visibilitychange', poll);
@@ -700,6 +817,5 @@ window.addEventListener('pageshow', (e) => {
   if (e.persisted) location.reload();
 });
 refresh().catch(() => {
-  main.innerHTML =
-    '<section class="card"><h2>Can’t reach Caretaker</h2><p>Check your connection and try again.</p><a href="" class="primary">Reload</a></section>';
+  main.innerHTML = `<section class="card"><h2>${tr('Can’t reach Caretaker', 'No se pudo conectar con Caretaker')}</h2><p>${tr('Check your connection and try again.', 'Revisa tu conexión y vuelve a intentarlo.')}</p><a href="" class="primary">${tr('Reload', 'Volver a cargar')}</a></section>`;
 });

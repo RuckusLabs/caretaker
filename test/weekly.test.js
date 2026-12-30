@@ -289,6 +289,31 @@ test('A delayed check sends only the follow-up and ignores clock-ins after the c
   assert.equal((await state(3)).messages.length, 0);
 });
 
+test('Shared care history includes sheets and completed laundry, without counting partial laundry steps', async (t) => {
+  const { act, state, store } = await fixture(t);
+  await act(1, 'template', { kind: 'morning', items: ['Start laundry', 'Wash clothes', 'Put away laundry'] });
+  await act(2, 'clock-in', { kind: 'morning' });
+  const { id: shift, tasks } = (await state(2)).active;
+  assert.equal(tasks.filter((t) => t.activity === 'laundry').length, 1);
+  assert.equal(tasks[1].activity, 'laundry');
+  const check = (task, done = true) => act(2, 'task', { shift, id: task.id, done });
+  await check(tasks[0]);
+  await check(tasks[2]);
+  assert.equal((await state(3)).latest.laundry, null);
+  await check(tasks[1]);
+  await check(tasks.find((t) => t.activity === 'sheets'));
+  const { latest } = await state(1);
+  assert.equal(latest.sheets.name, 'Worker 2');
+  assert.equal(latest.laundry.name, 'Worker 2');
+  assert.equal(latest.laundry.done, Date.now());
+  store.run('UPDATE tasks SET activity=NULL WHERE id=?', tasks[1].id);
+  assert.deepEqual((await state(3)).latest.laundry, latest.laundry);
+  await check(tasks[1], false);
+  assert.equal((await state(3)).latest.laundry, null);
+  await act(3, 'clock-in', { kind: 'evening' });
+  assert.equal((await state(3)).active.tasks.find((t) => t.activity === 'laundry').required, 0);
+});
+
 test('Last bath and litter show who did each task, including custom checklists, across shifts and after undo', async (t) => {
   const { act, state, store } = await fixture(t);
   for (const kind of ['morning', 'evening']) {

@@ -1,5 +1,5 @@
 import { check, field } from './auth.js';
-import { checklist, instant, optional, phoenix, supplies, templates, windows } from './domain.js';
+import { checklist, instant, laundryLabels, optional, phoenix, supplies, templates, windows } from './domain.js';
 
 import { announcements } from './announcements.js';
 import { changeCompletedShift } from './completed.js';
@@ -60,14 +60,21 @@ export function care(store, alerts) {
       devices: (await all('SELECT endpoint FROM subscriptions WHERE "user"=?', user.id)).map((s) => s.endpoint),
       latest: Object.fromEntries(
         await Promise.all(
-          Object.keys(optional).map(async (key) => [
-            key,
-            (await one(
-              `SELECT done, name FROM tasks
-        JOIN shifts ON shift=shifts.id WHERE shifts.removed IS NULL AND activity=? AND done IS NOT NULL ORDER BY done DESC,tasks.id DESC LIMIT 1`,
+          Object.keys(optional).map(async (key) => {
+            // Existing custom laundry tasks predate the activity tag. Include their original timestamps.
+            const legacy = key === 'laundry' ? laundryLabels : [];
+            const match = legacy.length
+              ? `OR (activity IS NULL AND lower(trim(title)) IN (${legacy.map(() => '?').join(',')}))`
+              : '';
+            const latest = await one(
+              `SELECT done, name FROM tasks JOIN shifts ON shift=shifts.id
+               WHERE shifts.removed IS NULL AND (activity=? ${match}) AND done IS NOT NULL
+               ORDER BY done DESC,tasks.id DESC LIMIT 1`,
               key,
-            )) ?? null,
-          ]),
+              ...legacy,
+            );
+            return [key, latest ?? null];
+          }),
         ),
       ),
       stock: await all('SELECT item,level,note,updated,name FROM stock JOIN users ON users.id=stock."user"'),

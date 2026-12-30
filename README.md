@@ -9,16 +9,26 @@ Caretaker runs one household on Arizona time. The web interface is a progressive
 1. Sign in as the admin. Under **Caregivers**, add each person's name, phone number and hourly rate. Send their one-time invitation privately. Each caregiver needs a distinct phone suffix. Links expire in seven days. A new invitation or a PIN reset revokes previous sessions and notification subscriptions.
 2. Use **Calendar** to assign morning and evening shifts. Select a date and caregiver to see planned tasks, actual hours and completion times. The default hours are 7 AM to 1 PM and 4 PM to 8 PM. A shift can be scheduled at different times within the same Arizona day. Choose **Repeats → Weekly**, select weekdays and optionally set an inclusive end date. Switch to **Week** to see both shifts side by side. Edit or remove a single date or apply the change to that date and following shifts in the series. Earlier work and individual exceptions are preserved.
 3. Caregivers open their invitation, enter their last four phone digits and choose a four-digit PIN. On a return visit they enter the same digits and PIN. A caregiver can clock in outside their scheduled window. An open shift follows the caregiver across devices and survives sign-out.
-4. Tapping a task records server time. Tapping it again clears it while the shift is open. Bath, bed sheets and cat litter can be logged as needed. By default, baths are due on Sunday and Wednesday, and sheet changes on Monday and Wednesday. At clock-in, one popup lists any of these scheduled tasks still due. Earlier completions that day count toward the checklist and keep the original caregiver’s name and timestamp. Everyone signed in can see the most recent bath and litter cleaning under **Household**, including the caregiver’s name, date and time. The **Clean cat litter box** and **Give a bath** items in a custom checklist update those same records. Each shift still needs its own litter check. Undoing a check restores the previous completion. An incomplete checklist never prevents clock-out.
+4. Tap a task to record the server time. Tap it again to undo the check while the shift is open. By default, baths are due on Sunday and Wednesday, and sheet changes on Monday and Wednesday. At clock-in, a popup lists any of these scheduled tasks still due. Earlier completions that day count toward the checklist and keep the original caregiver’s name and timestamp. Each shift still needs its own litter check. An incomplete checklist never prevents clock-out.
 5. Under **Checklists → Care reminders**, select the days for each task or clear all days to make it optional. Changes to the reminders and shift checklists apply at the next clock-in. **Hours & pay** uses the rate stored at clock-in and rounds each shift to the nearest hour, with exactly 30 minutes rounded down.
+
+## Caregiver languages
+
+Choose **🇲🇽 ES** or **🇺🇸 EN** at the top of the caregiver sign-in page, the app or a sign-in announcement. The first visit follows the browser language. The device remembers a manual choice for future visits and caregiver reminders. The admin interface and admin alerts stay in English.
+
+Spanish mode translates the interface, shift reminders and standard tasks. The first time a caregiver views custom English text, the app can download about 27 MB of language files. The device translates announcements, custom tasks, stock notes and grocery names locally using [Bergamot](https://github.com/browsermt/bergamot-translator) and the [Firefox English-to-Spanish model](https://github.com/mozilla/firefox-translations-models/tree/e7957fc407441a5e3e35bbcbf9d60d9b35764618/models/tiny/enes). No notes go to an outside translation service. Language detection and machine translation can make mistakes. Choose **EN** to check the original wording. If translation fails, the original remains visible. Names, editable values and stored records stay as entered.
+
+## Household activity
+
+Everyone signed in can see who last gave a bath, cleaned the litter box, changed the sheets and did laundry, with dates and times. Use **Give a bath**, **Clean cat litter box**, **Change bed sheets** or **Do laundry** on the checklist. These tasks also appear under **As needed** when absent from the regular list. Check **Do laundry** when the wash is complete. Starting a load or putting away clothes remains a separate step. Undoing a check restores the previous completion.
 
 ## Shared grocery list
 
 Under **Household → Grocery list**, tap **Reorder** when at least two items are still needed. Drag the handles or use the up and down arrows, then tap **Save order**. Admins and caregivers share the order. Cancel leaves it unchanged.
 
-New items go to the top. Checking an item saves the server time and shows **Last verified** with the Arizona date for everyone. Purchased items stay below the active list for seven days. Unchecking restores the item to its saved position and keeps its verification date. Checking it again updates the date. For older entries, Caretaker uses a saved purchase time when available.
+New items go to the top of **To buy**. Checking one moves it to **Purchased** and shows **Last purchased** with the Arizona date. Purchases appear newest first for seven days. Unchecking restores the item to its saved position with its last purchase date. Checking it again updates the date.
 
-Admins can tap the trash icon beside a needed or purchased item and confirm **Remove** to take it off the list for everyone. Other items keep their positions. If someone removes, checks off or reorders an item during a reorder, Caretaker checks for conflicts and refreshes the list.
+Admins can tap the trash icon beside a needed or purchased item and confirm **Delete** to take it off the list for everyone. Other items keep their positions. If someone removes, checks off or reorders an item during a reorder, Caretaker checks for conflicts and refreshes the list.
 
 ## Daily review and location
 
@@ -78,9 +88,12 @@ Use Node 24 or newer and npm.
 
 ```sh
 npm ci
+npm run model
 npm test
 npm start
 ```
+
+`npm run model` downloads and verifies the public English-to-Spanish files in `.models/`. You can run tests without the pack. A production build requires all three verified files.
 
 Open http://localhost:4781/admin.html for local setup. A fresh local database accepts the first admin registration from the loopback app. Tests use synthetic records in temporary SQLite databases and an embedded PostgreSQL instance. Push and email are simulated. Local SQLite data is separate from the hosted household. See [AGENTS.md](AGENTS.md) for the code map, data handling rules and release checks.
 
@@ -101,6 +114,7 @@ Use the Supabase CLI signed into an account with access to the project. Verify t
 
 ```sh
 npm ci
+npm run model
 npm test
 git diff --check
 PROJECT_REF=xeyxscyamgcpyyvcddlg

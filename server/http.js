@@ -4,7 +4,12 @@ import { openStore } from './store.js';
 import { check } from './auth.js';
 import { body, handlers } from './api.js';
 import { files } from './assets.js';
+import { modelAssets } from '../scripts/spanish-model.mjs';
+for (const [path, bytes] of modelAssets()) files.set(path, bytes);
 const types = {
+  '.wasm': 'application/wasm',
+  '.bin': 'application/octet-stream',
+  '.spm': 'application/octet-stream',
   '.jpg': 'image/jpeg',
   '.webp': 'image/webp',
   '.css': 'text/css',
@@ -63,6 +68,8 @@ export async function application(options) {
         const file = ['/', '/admin', '/admin.html'].includes(pathname) ? '/index.html' : pathname;
         check(files.has(file), 'Page not found.', 404);
         res.setHeader('Content-Type', types[extname(file)]);
+        if (file === '/translator-worker.js')
+          res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'");
         if (['.webp', '.png', '.woff2'].includes(extname(file)))
           res.setHeader('Cache-Control', 'public,max-age=86400');
         res.end(files.get(file));

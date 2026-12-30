@@ -1,34 +1,58 @@
-import { $, ask, esc, format, icon, ui, when, empty, modal, footer, dialog, api, toast } from './common.js';
+import {
+  $,
+  ask,
+  esc,
+  format,
+  icon,
+  ui,
+  when,
+  empty,
+  modal,
+  footer,
+  dialog,
+  api,
+  toast,
+  content,
+} from './common.js';
+import { tr } from './language.js';
 
 const needed = () => ui.data.groceries.filter((item) => !item.bought);
 
 function groceryRow(i) {
-  const title = esc(i.title);
-  const status = i.verified
-    ? 'Last verified ' + format(i.verified, { dateStyle: 'medium' })
-    : 'Added ' + when(i.added);
+  const purchased = i.bought || i.verified;
+  const status = purchased
+    ? tr('Last purchased ', 'Última compra · ') + format(purchased, { dateStyle: 'medium' })
+    : tr('Added ', 'Agregado · ') + when(i.added);
   const remove = ui.data.user.admin
     ? `<button type="button" class="bare round remove-grocery" data-action="removeGrocery" data-id="${i.id}"
-      aria-label="Remove ${title}" title="Remove item">${icon('trash')}</button>`
+      aria-label="Delete ${esc(i.title)}" title="Delete item">${icon('trash')}</button>`
     : '';
   return `<div class="grocery-row">
     <button type="button" data-id="${i.id}" data-action="bought" aria-pressed="${!!i.bought}" class="task ${i.bought ? 'done' : ''}">
       <span class="box">${i.bought ? icon('check') : ''}</span>
-      <span>${title}</span><small>${status}</small>
+      <span>${content(i.title)}</span><small>${status}</small>
     </button>${remove}</div>`;
 }
 
 export function groceries() {
-  const items = ui.data.groceries;
+  const items = needed();
+  const purchased = ui.data.groceries.filter((i) => i.bought).sort((a, b) => b.bought - a.bought);
+  const group = (
+    title,
+    list,
+    message,
+  ) => `<section class="grocery-group"><h3>${title} <span>${list.length}</span></h3>
+    ${list.map(groceryRow).join('') || empty(message)}</section>`;
   const reorder =
-    needed().length > 1
-      ? `<button type="button" class="text reorder-button" data-action="reorderGroceries">${icon('arrow-up-down')} Reorder</button>`
+    items.length > 1
+      ? `<button type="button" class="text reorder-button" data-action="reorderGroceries">${icon('arrow-up-down')} ${tr('Reorder', 'Ordenar')}</button>`
       : icon('shopping-basket');
-  return `<section class="card"><div class="row between grocery-heading"><h2>Grocery list</h2>${reorder}</div>
-    <form data-form="grocery" class="row grocery-add"><input placeholder="Add an item" name="title" aria-label="Grocery item" maxlength="80" required>
-      <button type="submit" class="primary">${icon('plus')} Add</button></form>
-    ${items.map(groceryRow).join('') || empty('Your shared grocery list is empty.')}
-    ${items.some((i) => i.bought) ? '<small>Purchased items stay here for seven days.</small>' : ''}</section>`;
+  return `<section class="card"><div class="row between grocery-heading"><h2>${tr('Grocery list', 'Lista de compras')}</h2>${reorder}</div>
+    <form data-form="grocery" class="row grocery-add"><input placeholder="${tr('Add an item', 'Nuevo artículo')}" name="title" aria-label="${tr('Grocery item', 'Artículo')}" maxlength="80" required>
+      <button type="submit" class="primary">${icon('plus')} ${tr('Add', 'Agregar')}</button></form>
+    ${group(tr('To buy', 'Por comprar'), items, tr('Nothing to buy.', 'No hay compras pendientes.'))}
+    ${group(tr('Purchased', 'Comprado'), purchased, tr('No purchases in the last seven days.', 'No hay compras en los últimos siete días.'))}
+    ${purchased.length ? `<small>${tr('Purchases stay here for seven days. Uncheck to add an item back to the list.', 'Las compras se muestran por siete días. Desmarca un artículo para volver a ponerlo en la lista.')}</small>` : ''}</section>`;
 }
 
 async function changeGrocery(path, data, message) {
@@ -48,7 +72,7 @@ async function changeGrocery(path, data, message) {
 
 Object.assign(ui.forms, {
   async grocery(b) {
-    await ui.save('grocery', b, 'Added to groceries');
+    await ui.save('grocery', b, tr('Added to groceries', 'Artículo agregado'));
   },
   async groceryOrder() {
     const list = $('.grocery-order');
@@ -57,7 +81,7 @@ Object.assign(ui.forms, {
     if (original.every((id, i) => order[i] === id)) return dialog.close();
     const draft = $('.grocery-add input').value;
     list.inert = true;
-    let message = 'Grocery order saved for everyone';
+    let message = tr('Grocery order saved for everyone', 'Se guardó el orden para todos');
     try {
       await api('grocery-order', { original, order });
     } catch (error) {
@@ -80,28 +104,28 @@ Object.assign(ui.actions, {
   },
   removeGrocery({ id }) {
     const item = ui.data.groceries.find((i) => i.id === Number(id));
-    ask('Remove grocery item?', `Remove “${item.title}” from the shared list for everyone?`, 'Remove', () =>
-      changeGrocery('remove-grocery', { id: item.id }, 'Grocery item removed'),
+    ask('Delete grocery item?', `Delete “${item.title}” from the shared list for everyone?`, 'Delete', () =>
+      changeGrocery('remove-grocery', { id: item.id }, 'Grocery item deleted'),
     );
   },
   reorderGroceries() {
     modal(
-      'Reorder groceries',
+      tr('Reorder groceries', 'Ordenar la lista de compras'),
       `<form data-form="groceryOrder">
-      <p>Drag the handles or tap the arrows. Everyone will see the saved order.</p>
-      <ol class="grocery-order" aria-label="Items to buy">
+      <p>${tr('Drag the handles or tap the arrows. Everyone will see the saved order.', 'Arrastra los artículos o usa las flechas. Todos verán el nuevo orden cuando lo guardes.')}</p>
+      <ol class="grocery-order" aria-label="${tr('Items to buy', 'Artículos por comprar')}">
         ${needed()
           .map(
             (item) => `<li data-id="${item.id}">
           <span class="grocery-grip" aria-hidden="true">${icon('grip-vertical')}</span>
-          <span class="grocery-name">${esc(item.title)}</span>
-          ${['up', 'down'].map((dir) => `<button type="button" class="round" data-move="${dir}" aria-label="Move ${esc(item.title)} ${dir}">${icon('arrow-' + dir)}</button>`).join('')}
+          <span class="grocery-name">${content(item.title)}</span>
+          ${['up', 'down'].map((dir) => `<button type="button" class="round" data-move="${dir}" aria-label="${tr('Move', 'Mover')} ${esc(item.title)} ${tr(dir, dir === 'up' ? 'hacia arriba' : 'hacia abajo')}">${icon('arrow-' + dir)}</button>`).join('')}
         </li>`,
           )
           .join('')}
       </ol>
       <div class="sr" role="status"></div>
-      ${footer('Save order')}
+      ${footer(tr('Save order', 'Guardar orden'))}
     </form>`,
     );
     wireOrder($('.grocery-order'));
@@ -117,7 +141,7 @@ function wireOrder(list) {
     }
     if (row) {
       const index = Array.from(list.children).indexOf(row);
-      status.textContent = `${row.querySelector('.grocery-name').textContent}, position ${index + 1} of ${list.children.length}`;
+      status.textContent = `${row.querySelector('.grocery-name').textContent}, ${tr('position', 'posición')} ${index + 1} ${tr('of', 'de')} ${list.children.length}`;
     }
   }
   update();

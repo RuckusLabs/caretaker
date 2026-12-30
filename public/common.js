@@ -1,3 +1,6 @@
+import { label, spanish, tr } from './language.js';
+import { translateDisplayed } from './translate.js';
+
 export const $ = (selector) => document.querySelector(selector);
 export const esc = (value) =>
   String(value ?? '').replace(
@@ -6,11 +9,18 @@ export const esc = (value) =>
   );
 export const icon = (name) => `<svg class="icon" aria-hidden="true"><use href="./icons.svg#${name}"></use></svg>`;
 export const brand = `<a class="brand" href="./"><img src="./cats-192.png?v=cats2" alt="">Caretaker</a>`;
+// Only explicit read-only fields are translated. Keep inputs and API values untouched.
+export function content(text) {
+  if (!spanish() || label(text) !== text) return esc(label(text));
+  return `<span data-translate aria-busy="true">${esc(text)}</span>`;
+}
+export const translationStatus = () =>
+  spanish() ? '<small class="translation-status" role="status"></small>' : '';
 export const cap = (s) => s[0].toUpperCase() + s.slice(1);
 export const kindIcon = (k) => icon(k === 'morning' ? 'sun' : 'moon');
 export const money = (cents) => (cents / 100).toLocaleString('en-US', { style: 'currency', currency: 'USD' });
 export const format = (value, options) =>
-  new Date(value).toLocaleString('en-US', { timeZone: 'America/Phoenix', ...options });
+  new Date(value).toLocaleString(tr('en-US', 'es-MX'), { timeZone: 'America/Phoenix', ...options });
 export const time = (ms) => format(ms, { hour: 'numeric', minute: '2-digit' });
 export const hour = (str) => time('2026-01-01T' + str + ':00-07:00');
 export const dayLabel = (iso, opts = { weekday: 'long', month: 'long', day: 'numeric' }) =>
@@ -20,10 +30,19 @@ export const range = (p) => hour(p.start) + ' – ' + hour(p.end);
 export const today = () => format(Date.now(), { weekday: 'long', month: 'long', day: 'numeric' });
 export const duration = (ms) => {
   const min = Math.floor(Math.max(0, ms) / 60000);
-  return min < 1 ? 'Under a minute' : (min >= 60 ? Math.floor(min / 60) + 'h ' : '') + (min % 60) + 'm';
+  return min < 1
+    ? tr('Under a minute', 'Menos de un minuto')
+    : (min >= 60 ? Math.floor(min / 60) + 'h ' : '') + (min % 60) + 'm';
 };
 export const ago = (ms) => {
   const min = Math.floor((Date.now() - ms) / 60000);
+  if (spanish()) {
+    if (min < 1) return 'Ahora mismo';
+    if (min < 60) return 'Hace ' + min + ' min';
+    if (min < 1440) return 'Hace ' + Math.floor(min / 60) + ' h';
+    const days = Math.floor(min / 1440);
+    return 'Hace ' + days + (days === 1 ? ' día' : ' días');
+  }
   return min < 1
     ? 'Just now'
     : min < 60
@@ -39,14 +58,15 @@ export const dialog = $('dialog');
 export const ui = { data: null, tab: '', month: '', day: '', filter: 0, actions: {}, forms: {} };
 export function modal(title, html) {
   dialog.innerHTML = `<div class="row between"><h2 id="dialog-title">${esc(title)}</h2>
-    <button type="button" class="bare round" data-action="close" aria-label="Close">${icon('x')}</button></div>${html}<div class="error" role="alert"></div>`;
+    <button type="button" class="bare round" data-action="close" aria-label="${tr('Close', 'Cerrar')}">${icon('x')}</button></div>${html}<div class="error" role="alert"></div>`;
+  if (spanish()) translateDisplayed(dialog);
   if (!dialog.open) dialog.showModal();
   dialog.scrollTop = 0;
 }
 let tid;
 export function toast(text) {
   clearTimeout(tid);
-  $('#toast').textContent = text;
+  $('#toast').textContent = label(text);
   $('#toast').hidden = false;
   tid = setTimeout(() => ($('#toast').hidden = true), 4000);
 }
@@ -84,9 +104,9 @@ export async function api(path, data, signal) {
 export const footer = (
   text = 'Save changes',
   danger = false,
-) => `<div class="row actions"><button type="button" class="secondary" data-action="close">Cancel</button>
+) => `<div class="row actions"><button type="button" class="secondary" data-action="close">${tr('Cancel', 'Cancelar')}</button>
   <button class="${danger ? 'danger' : 'primary'}">${esc(text)}</button></div>`;
-export const shiftTag = (kind) => `<span class="tag ${kind}">${kindIcon(kind)}${cap(kind)}</span>`;
+export const shiftTag = (kind) => `<span class="tag ${kind}">${kindIcon(kind)}${label(cap(kind))}</span>`;
 export const empty = (text) => `<p class="empty">${esc(text)}</p>`;
 export const addDay = (day, n) => new Date(Date.parse(day) + n * 86400000).toISOString().slice(0, 10);
 export const requiredTask = (t) => t.required || !t.activity || t.scheduled;
@@ -139,10 +159,12 @@ function getPosition() {
 
 export function recentCare(compact = false) {
   return `<div class="pair recent-care ${compact ? 'care-strip' : ''}">${Object.entries({
-    bath: 'Last bath',
-    litter: 'Cat litter cleaned',
+    bath: [tr('Last bath', 'Último baño'), 'bath'],
+    litter: [tr('Cat litter cleaned', 'Arenero limpio'), 'cat'],
+    sheets: [tr('Sheets changed', 'Cambio de sábanas'), 'bed-double'],
+    laundry: [tr('Laundry', 'Ropa lavada'), 'washing-machine'],
   })
-    .map(([key, title]) => {
+    .map(([key, [title, symbol]]) => {
       const log = ui.data.latest[key];
       const date = log
         ? format(log.done, {
@@ -154,13 +176,13 @@ export function recentCare(compact = false) {
           })
         : '';
       return `<div>
-      <span class="circle">${icon(key === 'bath' ? 'bath' : 'cat')}</span>
+      <span class="circle">${icon(symbol)}</span>
       <div><p>${title}</p>
       ${
         log
           ? `<strong>${esc(log.name)}</strong>
-        <small>${when(log.done)} · ${date} at ${time(log.done)}</small>`
-          : '<span class="no-entry">Not yet logged</span>'
+        <small>${when(log.done)} · ${date} ${tr('at', 'a las')} ${time(log.done)}</small>`
+          : `<span class="no-entry">${tr('Not yet logged', 'Sin registro')}</span>`
       }
       </div></div>`;
     })
@@ -175,7 +197,7 @@ function permissionChoice({ symbol, title, description, detail, yes, no, request
     prompt.className = 'permission-choice';
     prompt.setAttribute('aria-labelledby', 'why-title');
     prompt.innerHTML = `<div class="row between"><span class="circle">${icon(symbol)}</span>
-      <button class="bare round" type="button" aria-label="Cancel">${icon('x')}</button></div>
+      <button class="bare round" type="button" aria-label="${tr('Cancel', 'Cancelar')}">${icon('x')}</button></div>
       <h2 id="why-title">${title}</h2><p>${description}</p><small>${detail}</small>
       <button type="button" class="primary wide">${yes}</button>
       <button type="button" class="secondary wide">${no}</button>`;
@@ -207,37 +229,60 @@ function permissionChoice({ symbol, title, description, detail, yes, no, request
 }
 export function locationChoice(phase) {
   const home = phase === 'home';
+  const action = phase === 'in' ? 'entrada' : 'salida';
   return permissionChoice({
     symbol: 'map-pin',
-    title: home ? 'Set the home pin?' : 'Why share your location?',
+    title: home ? 'Set the home pin?' : tr('Why share your location?', '¿Por qué compartir tu ubicación?'),
     description: home
       ? 'Use your location once to set the center of the home area. Only continue if you’re at the home.'
-      : `When you clock ${phase}, your location helps your admin check that you’re at the home.`,
+      : tr(
+          `When you clock ${phase}, your location helps your admin check that you’re at the home.`,
+          `Al registrar tu ${action}, tu ubicación ayuda al administrador a verificar que estás en la casa.`,
+        ),
     detail: home
       ? 'You can review the pin before saving.'
-      : 'Caretaker saves one reading with your shift. There’s no background tracking. Your admin is alerted if you’re outside the home area or no reading is received.',
-    yes: home ? 'Use my location' : `Clock ${phase} & share location`,
-    no: home ? 'Enter coordinates myself' : `Clock ${phase} without location`,
+      : tr(
+          'Caretaker saves one reading with your shift. There’s no background tracking. Your admin is alerted if you’re outside the home area or no reading is received.',
+          'Caretaker guarda tu ubicación solo en ese momento. No te rastrea en segundo plano. El administrador recibe un aviso si estás fuera de la zona o si no se recibe tu ubicación.',
+        ),
+    yes: home
+      ? 'Use my location'
+      : tr(`Clock ${phase} & share location`, `Registrar ${action} y compartir ubicación`),
+    no: home
+      ? 'Enter coordinates myself'
+      : tr(`Clock ${phase} without location`, `Registrar ${action} sin ubicación`),
     request: () => ({ position: getPosition() }),
     skip: home ? null : { position: null },
   });
 }
 export function reminderText() {
-  const start = 'Get schedule updates and a reminder 15 minutes before your shift.';
+  const start = tr(
+    'Get schedule updates and a reminder 15 minutes before your shift.',
+    'Recibe avisos de cambios de horario y un recordatorio 15 minutos antes de tu turno.',
+  );
   return ui.data.user.clockOutReminders === false
     ? start
-    : start + ' We’ll also remind you at shift end and 15 minutes later if you’re still clocked in.';
+    : start +
+        tr(
+          ' We’ll also remind you at shift end and 15 minutes later if you’re still clocked in.',
+          ' También te avisaremos al terminar el turno y 15 minutos después si aún no registras tu salida.',
+        );
 }
 export function notificationChoice(admin) {
   return permissionChoice({
     symbol: 'bell-ring',
-    title: admin ? 'Get care alerts?' : 'Want shift reminders?',
+    title: admin
+      ? 'Get care alerts?'
+      : tr('Want shift reminders?', '¿Quieres recibir recordatorios de tus turnos?'),
     description: admin
       ? 'Get alerts about missed check-ins, location issues, urgent feedback and supply requests.'
       : reminderText(),
-    detail: 'Use your own device. Alerts stay on after sign-out. You can turn them off anytime using the bell.',
-    yes: 'Enable notifications',
-    no: 'Not now',
+    detail: tr(
+      'Use your own device. Alerts stay on after sign-out. You can turn them off anytime using the bell.',
+      'Usa tu propio dispositivo. Los avisos siguen activos al cerrar sesión. Para desactivarlos, toca la campana.',
+    ),
+    yes: tr('Enable notifications', 'Activar notificaciones'),
+    no: tr('Not now', 'Ahora no'),
     request: () => Notification.requestPermission(),
   });
 }

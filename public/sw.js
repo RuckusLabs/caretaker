@@ -1,11 +1,25 @@
+import { spanishNotice } from './messages.js';
+async function pushText(body, notice) {
+  if (notice) return body;
+  try {
+    const cache = await caches.open('caretaker-preferences-v1');
+    const response = await cache.match(new URL('./language', self.registration.scope));
+    if ((await response?.text()) === 'es') return spanishNotice(body);
+  } catch {
+    /* Deliver the original reminder if storage is unavailable. */
+  }
+  return body;
+}
 self.addEventListener('push', (event) => {
   const { body = 'You have a new update.', notice } = event.data?.json() || {};
   event.waitUntil(
-    self.registration.showNotification('Caretaker', {
-      body,
-      data: { notice },
-      icon: new URL('./cats-192.png?v=cats2', self.registration.scope).href,
-    }),
+    pushText(body, notice).then((text) =>
+      self.registration.showNotification('Caretaker', {
+        body: text,
+        data: { notice },
+        icon: new URL('./cats-192.png?v=cats2', self.registration.scope).href,
+      }),
+    ),
   );
 });
 self.addEventListener('notificationclick', (event) => {

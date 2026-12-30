@@ -9,6 +9,9 @@ for (const name of [
   'admin.js',
   'common.js',
   'groceries.js',
+  'language.js',
+  'messages.js',
+  'translate.js',
   'style.css',
   'sw.js',
   'manifest.webmanifest',
@@ -25,6 +28,9 @@ for (const name of [
 ])
   asset(name, 'public/' + name);
 asset('chevron-down.svg', 'node_modules/lucide-static/icons/chevron-down.svg');
+asset('detect.js', 'node_modules/tinyld/dist/tinyld.normal.browser.js');
+for (const file of ['translator-worker.js', 'bergamot-translator-worker.js', 'bergamot-translator-worker.wasm'])
+  asset(file, 'node_modules/@browsermt/bergamot-translator/worker/' + file);
 for (const font of ['fraunces', 'dm-sans'])
   asset(
     font + '.woff2',
@@ -56,7 +62,7 @@ const svg = (names) =>
 files.set(
   '/icons.svg',
   svg(
-    'arrow-right arrow-left arrow-up-right arrow-up-down arrow-up arrow-down grip-vertical check chevron-left chevron-right chevron-down map-pin locate-fixed megaphone sun sunrise moon repeat bed-double clock-3 bell bell-ring bell-off calendar-days calendar-plus list-checks log-out heart lock-keyhole shield-check user-round users-round plus x bath cat shopping-basket shopping-cart pencil settings trash package circle-check copy key-round clipboard-list house heart-handshake timer play square-check-big inbox archive refresh-cw smartphone milk hand'.split(
+    'arrow-right arrow-left arrow-up-right arrow-up-down arrow-up arrow-down grip-vertical check chevron-left chevron-right chevron-down map-pin locate-fixed megaphone sun sunrise moon repeat bed-double washing-machine clock-3 bell bell-ring bell-off calendar-days calendar-plus list-checks log-out heart lock-keyhole shield-check user-round users-round plus x bath cat shopping-basket shopping-cart pencil settings trash package circle-check copy key-round clipboard-list house heart-handshake timer play square-check-big inbox archive refresh-cw smartphone milk hand'.split(
       ' ',
     ),
   ),
