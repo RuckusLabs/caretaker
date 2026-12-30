@@ -1,0 +1,7 @@
+project_id = "caretaker"
+
+[functions.caretaker]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/caretaker/index.js"
+import_map = "./functions/caretaker/deno.json"

@@ -26,8 +26,8 @@ function measure(point, home) {
 
 export function locations(store) {
   const { one, run, all, transaction } = store;
-  const home = () => JSON.parse(one("SELECT value FROM settings WHERE key='home'")?.value || 'null');
-  function saveHome(b) {
+  const home = async () => JSON.parse((await one("SELECT value FROM settings WHERE key='home'"))?.value || 'null');
+  async function saveHome(b) {
     check(validPoint(b), 'Enter a valid latitude and longitude.');
     check(
       Number.isInteger(b.radius) && b.radius >= 53 && b.radius <= 25 * 5280,
@@ -39,12 +39,15 @@ export function locations(store) {
       'This reading is too imprecise. Try again near a window or enter the coordinates manually.',
     );
     const site = { latitude: b.latitude, longitude: b.longitude, accuracy, radius: b.radius };
-    return transaction(() => {
-      run("INSERT OR REPLACE INTO settings VALUES ('home',?)", JSON.stringify(site));
+    return transaction(async () => {
+      await run(
+        "INSERT INTO settings VALUES ('home',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        JSON.stringify(site),
+      );
       // Only the initial setup fills in missing comparisons. Preserve later historical results.
-      for (const p of all("SELECT * FROM location_checks WHERE status='saved'")) {
+      for (const p of await all("SELECT * FROM location_checks WHERE status='saved'")) {
         const result = measure(p, site);
-        run(
+        await run(
           'UPDATE location_checks SET status=?,distance=?,radius=? WHERE shift=? AND phase=?',
           result.status,
           result.distance,
@@ -57,7 +60,7 @@ export function locations(store) {
     });
   }
   // The shift time is committed first. Waiting for GPS must not change hours or block clock-out.
-  function begin(shift, phase, sharing, user) {
+  async function begin(shift, phase, sharing, user) {
     // The authenticated account controls eligibility, regardless of the device's request.
     let status = 'unknown';
     if (user.admin) status = 'admin';
@@ -65,7 +68,7 @@ export function locations(store) {
     else if (sharing === true) status = 'pending';
     else if (sharing === false) status = 'skipped';
     const enabled = status !== 'admin' && status !== 'disabled';
-    run(
+    await run(
       'INSERT INTO location_checks(shift,phase,status,needs_review) VALUES(?,?,?,?)',
       shift,
       phase,
@@ -74,13 +77,13 @@ export function locations(store) {
     );
     return enabled;
   }
-  function submit(id, b) {
+  async function submit(id, b) {
     const now = Date.now();
     check(['in', 'out'].includes(b.phase), 'Choose a clock event.');
-    const event = one(
+    const event = await one(
       `SELECT coalesce(s.original_entered,s.entered) AS entered, coalesce(s.original_exited,s.exited) AS exited
       FROM shifts s JOIN location_checks l ON s.id=l.shift
-      WHERE s.removed IS NULL AND s.user=? AND s.id=? AND l.phase=? AND l.status='pending'`,
+      WHERE s.removed IS NULL AND s."user"=? AND s.id=? AND l.phase=? AND l.status='pending'`,
       id,
       b.shift ?? 0,
       b.phase,
@@ -102,9 +105,9 @@ export function locations(store) {
       b.timestamp <= now + 15000
     ) {
       point = { latitude: b.latitude, longitude: b.longitude, accuracy: Math.ceil(b.accuracy * feetPerMeter) };
-      ({ status, distance, radius } = measure(point, home()));
+      ({ status, distance, radius } = measure(point, await home()));
     }
-    run(
+    await run(
       `UPDATE location_checks SET status=?,latitude=?,longitude=?,accuracy=?,distance=?,radius=?,received=?
           WHERE shift=? AND phase=? AND status='pending'`,
       status,
@@ -119,18 +122,18 @@ export function locations(store) {
     );
     return { saved: !!point };
   }
-  function summary(shift, now) {
+  async function summary(shift, now) {
     return Object.fromEntries(
-      all('SELECT phase,status FROM location_checks WHERE shift=?', shift.id).map(({ phase, status }) => {
+      (await all('SELECT phase,status FROM location_checks WHERE shift=?', shift.id)).map(({ phase, status }) => {
         const at =
           phase === 'in' ? (shift.original_entered ?? shift.entered) : (shift.original_exited ?? shift.exited);
         return [phase, status === 'pending' && now - at > deadline ? 'timeout' : status];
       }),
     );
   }
-  function details(b) {
+  async function details(b) {
     check(['in', 'out'].includes(b.phase), 'Choose a clock event.');
-    const reading = one(
+    const reading = await one(
       `SELECT l.* FROM location_checks l JOIN shifts s ON s.id=l.shift
       WHERE s.removed IS NULL AND l.shift=? AND l.phase=?`,
       b.shift ?? 0,
@@ -160,8 +163,8 @@ const localTime = new Intl.DateTimeFormat('en-US', {
 
 // Clock events set the flag in the same transaction as the time entry. The worker
 // recovers interrupted requests, and the unique outbox event makes retries safe.
-export function reviewLocations(store, alertAdmin, now = Date.now()) {
-  const events = store.all(`SELECT c.shift,c.phase,c.status,c.radius,c.distance,s.name,
+export async function reviewLocations(store, alertAdmin, now = Date.now()) {
+  const events = await store.all(`SELECT c.shift,c.phase,c.status,c.radius,c.distance,s.name,
     CASE c.phase WHEN 'in' THEN coalesce(s.original_entered,s.entered) ELSE coalesce(s.original_exited,s.exited) END AS at
     FROM location_checks c JOIN shifts s ON s.id=c.shift WHERE c.needs_review=1 AND s.removed IS NULL`);
   for (const event of events) {
@@ -176,14 +179,14 @@ export function reviewLocations(store, alertAdmin, now = Date.now()) {
       const summary = outside
         ? `The device was about ${Number((event.distance / 5280).toFixed(2))} miles from home, outside the ${Number((event.radius / 5280).toFixed(2))}-mile radius.`
         : reasons[status];
-      alertAdmin(
+      await alertAdmin(
         outside ? 'location_outside' : 'location_missing',
         `${event.name} clocked ${phase} on ${localTime.format(at)} (Arizona time). ${summary}`,
         `location-${shift}-${phase}`,
         now,
       );
     }
-    store.run(
+    await store.run(
       'UPDATE location_checks SET status=?,needs_review=0 WHERE shift=? AND phase=?',
       status,
       shift,

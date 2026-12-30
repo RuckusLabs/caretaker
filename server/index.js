@@ -11,7 +11,7 @@ const host = process.env.HOST || '127.0.0.1';
 if (!secure && host !== '127.0.0.1')
   throw new Error('Configure an HTTPS origin before accepting remote requests.');
 const file = resolve(process.env.DATA_DIR || 'data', 'caretaker.sqlite');
-const { server, notifications } = application({
+const { server, notifications } = await application({
   file,
   origin,
   secure,
@@ -23,6 +23,6 @@ const { server, notifications } = application({
   mailKey: process.env.MAIL_KEY_FILE ? readFileSync(process.env.MAIL_KEY_FILE, 'utf8').trim() : undefined,
   subject: process.env.PUSH_CONTACT || origin || 'mailto:admin@example.com',
 });
-notifications.tick();
+await notifications.tick();
 server.listen(port, host, () => console.log('Caretaker is running at ' + (origin || 'http://localhost:' + port)));
 for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => server.close());

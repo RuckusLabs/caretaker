@@ -1,5 +1,8 @@
 name: Deliver caretaker alerts
 on:
+  schedule:
+    # The hosted queue releases only alerts that are still unread after 15 minutes.
+    - cron: '2-59/5 * * * *'
   workflow_dispatch:
     inputs:
       verify_only:
@@ -32,7 +35,7 @@ jobs:
           console.log("Verified the connection. No mail requested.");
           JS
   deliver:
-    if: inputs.verify_only == false && github.ref_name == github.event.repository.default_branch
+    if: (github.event_name == 'schedule' || inputs.verify_only == false) && github.ref_name == github.event.repository.default_branch
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

@@ -2,32 +2,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 
-export const windows = {
-  morning: { start: '07:00', end: '13:00' },
-  evening: { start: '16:00', end: '20:00' },
-};
-export const supplies = ['Gloves', 'Diapers', 'Wet wipes', 'Groceries'];
-export const optional = { bath: 'Give a bath', sheets: 'Change bed sheets', litter: 'Clean cat litter box' };
-// Only match whole task names. Wiping the bathroom or buying litter is not a completion.
-function activityFor(title) {
-  const label = title
-    .trim()
-    .toLowerCase()
-    .replace(/[.!]+$/, '')
-    .replace(/\s+/g, ' ');
-  if (/^(give (a |the )?bath|bath|bathe)$/.test(label)) return 'bath';
-  if (/^(clean|scoop|change|take out|empty) (the )?(cat )?litter( box)?$/.test(label)) return 'litter';
-  if (/^change (the )?(bed )?sheets$/.test(label)) return 'sheets';
-  return null;
-}
-
-export function checklist(items) {
-  const tasks = items.map((title) => ({ title, activity: activityFor(title), required: 1 }));
-  for (const [activity, title] of Object.entries(optional)) {
-    if (!tasks.some((t) => t.activity === activity)) tasks.push({ title, activity, required: 0 });
-  }
-  return tasks;
-}
+import { activityFor } from './domain.js';
+export * from './domain.js';
 const chores = ['Refill cat food and water', 'Wipe down surfaces', 'Check supplies and groceries'];
 const defaults = {
   morning: [
@@ -178,10 +154,10 @@ export function openStore(file) {
     run: (sql, ...args) => db.prepare(sql).run(...args),
     one: (sql, ...args) => db.prepare(sql).get(...args),
     all: (sql, ...args) => db.prepare(sql).all(...args),
-    transaction(fn) {
+    async transaction(fn) {
       db.exec('BEGIN IMMEDIATE');
       try {
-        const result = fn();
+        const result = await fn();
         db.exec('COMMIT');
         return result;
       } catch (err) {
@@ -192,14 +168,19 @@ export function openStore(file) {
   };
   // Link older custom checklist entries to the same history without changing any timestamps.
   if (!store.one("SELECT 1 FROM settings WHERE key='linked_tasks'")) {
-    store.transaction(() => {
+    db.exec('BEGIN IMMEDIATE');
+    try {
       for (const { title } of store.all('SELECT DISTINCT title FROM tasks WHERE activity IS NULL')) {
         const activity = activityFor(title);
         if (activity)
           store.run('UPDATE tasks SET activity=?,required=1 WHERE activity IS NULL AND title=?', activity, title);
       }
       store.run("INSERT INTO settings VALUES('linked_tasks','1')");
-    });
+      db.exec('COMMIT');
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
   }
   for (const [kind, items] of Object.entries(defaults)) {
     store.run('INSERT OR IGNORE INTO templates VALUES (?,?)', kind, JSON.stringify(items));
@@ -210,14 +191,4 @@ export function openStore(file) {
     JSON.stringify({ bath: [0, 3], sheets: [1, 3] }),
   );
   return store;
-}
-
-// The household runs on Arizona time (UTC−07 year-round), including for visiting admins.
-export function phoenix(ms) {
-  const local = new Date(ms - 7 * 3600000).toISOString();
-  return { day: local.slice(0, 10), time: local.slice(11, 16) };
-}
-export const instant = (day, time) => Date.parse(day + 'T' + time + ':00-07:00');
-export function templates(store) {
-  return Object.fromEntries(store.all('SELECT * FROM templates').map((t) => [t.kind, JSON.parse(t.items)]));
 }

@@ -14,5 +14,8 @@
     "@fontsource-variable/fraunces": "^6.0.2",
     "lucide-static": "^1.96.0",
     "web-push": "^3.6.7"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.3.16"
   }
 }

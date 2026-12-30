@@ -13,7 +13,7 @@ const person = { name: 'Test One', phone: '2025550100', rate: 2300 };
 const first = { last: '0100', pin: '0025' };
 async function setup(t, options = {}) {
   const out = [];
-  const app = application({
+  const app = await application({
     file: ':memory:',
     send: async (sub, payload) => out.push(JSON.parse(payload).body),
     ...options,
@@ -155,7 +155,7 @@ test('Only admins can exempt a caregiver from both location checks and alerts', 
     for (const field of ['latitude', 'longitude', 'accuracy', 'radius', 'distance', 'received'])
       assert.equal(entry[field], null);
   }
-  notifications.tick(Date.now() + 20 * 60000);
+  await notifications.tick(Date.now() + 20 * 60000);
   assert.deepEqual(out, []);
   assert.equal(store.one('SELECT count(*) n FROM outbox').n, 0);
   await other('clock-in', { kind: 'morning', locationEnabled: false, shareLocation: false });
@@ -182,7 +182,7 @@ test('Location changes cancel outstanding requests and preserve historical readi
   await c('clock-out', { shift, shareLocation: true });
   assert.deepEqual(await c('location', { shift, phase: 'out', ...reading }), { saved: true });
   await setChecks(false);
-  notifications.tick(Date.now() + 120000);
+  await notifications.tick(Date.now() + 120000);
   const state = await a('state');
   assert.deepEqual(state.shifts[0].locations, { in: 'disabled', out: 'saved' });
   assert.equal((await a('location-details', { shift, phase: 'out' })).latitude, reading.latitude);
@@ -264,8 +264,8 @@ test('Alerts use opt-in subscriptions and reminders fire once per shift', async 
   await c('subscribe', { ...sub, endpoint: 'https://example.org' }, 400);
   await c('subscribe', sub);
   await a('plan', { day, user: user.id, kind: 'morning', start: '07:00', end: '13:00' });
-  notifications.tick(instant(day, '06:45'));
-  notifications.tick(instant(day, '06:46'));
+  await notifications.tick(instant(day, '06:45'));
+  await notifications.tick(instant(day, '06:46'));
   assert.equal(out.length, 2);
   assert.match(out[1], /starts soon/);
   await c('subscribe', { ...sub, disable: true });
@@ -326,7 +326,7 @@ test('Turning off missed alerts cancels only the relevant queued email, even aft
     await a('plan', { day, user: p.id, kind: 'morning', start: '08:00', end: '11:00' });
   }
   const cutoff = instant(day, '08:30');
-  notifications.tick(cutoff);
+  await notifications.tick(cutoff);
   const edit = { ...person, id: people[0].id };
   await a('person', { ...edit, missedCheckInAlerts: false });
   await a('person', { ...edit, missedCheckInAlerts: true });
@@ -336,10 +336,11 @@ test('Turning off missed alerts cancels only the relevant queued email, even aft
   const second = inbox.find((m) => m.body.includes('Test Two'));
   assert.equal(second.canceled, null);
   const due = cutoff + 900000;
-  notifications.tick(due);
+  await notifications.tick(due);
   assert.equal(dispatches, 1);
-  const pending = () => notifications.mail.exchange('Bearer testing', {}, due).pending.map((m) => m.id);
-  assert.deepEqual(pending(), [second.mail]);
+  const pending = async () =>
+    (await notifications.mail.exchange('Bearer testing', {}, due)).pending.map((m) => m.id);
+  assert.deepEqual(await pending(), [second.mail]);
   await a('person', {
     ...person,
     name: 'Test Two',
@@ -347,8 +348,8 @@ test('Turning off missed alerts cancels only the relevant queued email, even aft
     id: people[1].id,
     missedCheckInAlerts: false,
   });
-  assert.deepEqual(pending(), []);
-  notifications.tick(due + 3600000);
+  assert.deepEqual(await pending(), []);
+  await notifications.tick(due + 3600000);
   assert.equal(dispatches, 1);
 });
 
@@ -373,31 +374,31 @@ test('Missed shift push at 30 min, email at 45, read receipts cancel individual 
   const day = '2098-04-01';
   await a('plan', { day, user: user.id, kind: 'morning', start: '08:15', end: '12:00' });
   const cutoff = instant(day, '08:45');
-  notifications.tick(cutoff - 1);
+  await notifications.tick(cutoff - 1);
   assert.equal(dispatches, 0);
   assert.equal(out.length, 0);
-  notifications.tick(cutoff);
-  notifications.tick(cutoff + 60000);
+  await notifications.tick(cutoff);
+  await notifications.tick(cutoff + 60000);
   assert.equal(out.length, 1);
   assert.match(out[0], /Missed check-in/);
-  notifications.tick(cutoff + 900000 - 1);
+  await notifications.tick(cutoff + 900000 - 1);
   assert.equal(dispatches, 0);
-  notifications.tick(cutoff + 900000);
+  await notifications.tick(cutoff + 900000);
   assert.equal(dispatches, 1);
   const { mail } = notifications;
-  assert.throws(() => mail.exchange('Bearer incorrect', {}));
-  const read = (now = cutoff + 900000) => mail.exchange('Bearer testing', {}, now).pending;
-  assert.equal(read(cutoff + 900000 - 1).length, 0);
-  assert.deepEqual(mail.exchange('Bearer testing', { verifyOnly: true }), { ok: true });
-  assert.deepEqual(JSON.parse(JSON.stringify(read())), [{ id: 1, kind: 'missed', email: admin.email }]);
-  mail.exchange('Bearer testing', { ack: 1 });
-  assert.equal(read().length, 0);
+  await assert.rejects(async () => mail.exchange('Bearer incorrect', {}));
+  const read = async (now = cutoff + 900000) => (await mail.exchange('Bearer testing', {}, now)).pending;
+  assert.equal((await read(cutoff + 900000 - 1)).length, 0);
+  assert.deepEqual(await mail.exchange('Bearer testing', { verifyOnly: true }), { ok: true });
+  assert.deepEqual(JSON.parse(JSON.stringify(await read())), [{ id: 1, kind: 'missed', email: admin.email }]);
+  await mail.exchange('Bearer testing', { ack: 1 });
+  assert.equal((await read()).length, 0);
   await a('plan', { day: today, user: user.id, kind: 'evening', start: '23:58', end: '23:59' });
   const here = { latitude: 40, longitude: -70, accuracy: 15 };
   await a('set-home', { ...here, radius: 26400 });
   const { id: shift } = await c('clock-in', { kind: 'evening', shareLocation: true });
   await c('location', { shift, phase: 'in', timestamp: Date.now(), ...here });
-  notifications.tick(instant(today, '23:58') + 1800000);
+  await notifications.tick(instant(today, '23:58') + 1800000);
   assert.equal(dispatches, 1);
   await c('feedback', { category: 'normal', message: 'Ordinary note' });
   assert.equal(dispatches, 1);
@@ -411,21 +412,21 @@ test('Missed shift push at 30 min, email at 45, read receipts cancel individual 
   assert.equal(dispatches, 1);
   const messages = (await a('state')).messages;
   const urgent = messages.find((m) => m.body.includes('Private detail'));
-  assert.equal(read(Date.now()).length, 0);
+  assert.equal((await read(Date.now())).length, 0);
   assert.equal(out.length, 5);
   assert.equal(urgent.seen, 0);
   await a('seen', {}, 404);
   await c('seen', { id: urgent.id });
-  assert.equal(read().length, 4);
+  assert.equal((await read()).length, 4);
   await a('seen', { id: urgent.id });
-  mail.flush(Date.now() + 900000);
+  await mail.flush(Date.now() + 900000);
   assert.equal(dispatches, 2);
-  assert.equal(read().length, 3);
+  assert.equal((await read()).length, 3);
   assert.deepEqual(
-    read().map((m) => m.kind),
+    (await read()).map((m) => m.kind),
     ['supply', 'supply', 'urgent'],
   );
-  assert.ok(!JSON.stringify(read()).includes('Private'));
+  assert.ok(!JSON.stringify(await read()).includes('Private'));
   assert.ok((await a('state')).messages.some((m) => m.body.includes('Private detail')));
   assert.ok(!(await c('state')).messages.some((m) => m.body.includes('Private detail')));
 });
@@ -507,7 +508,7 @@ test('Only the admin can delete their own notifications and deletion cancels onl
   const day = '2098-04-01';
   await a('plan', { day, user: (await c('state')).user.id, kind: 'morning', start: '08:00', end: '13:00' });
   const cutoff = instant(day, '08:30');
-  notifications.tick(cutoff);
+  await notifications.tick(cutoff);
   const { id } = (await a('state')).messages.find((m) => m.kind === 'missed');
   const own = (await c('state')).messages[0].id;
   await c('delete-notification', { id }, 403);
@@ -517,7 +518,7 @@ test('Only the admin can delete their own notifications and deletion cancels onl
   await a('delete-notification', { id });
   await otherDevice('seen', { id }, 404);
   await otherDevice('delete-notification', { id }, 404);
-  notifications.tick(cutoff + 900000);
+  await notifications.tick(cutoff + 900000);
   assert.equal(dispatches, 0);
   assert.equal((await otherDevice('state')).messages.length, 0);
   assert.equal((await c('state')).messages[0].id, own);
@@ -529,10 +530,10 @@ test('Only the admin can delete their own notifications and deletion cancels onl
   await a('seen', { id: regular.id });
   await a('delete-notification', { id: regular.id });
   const due = cutoff + 900000;
-  notifications.mail.flush(due);
+  await notifications.mail.flush(due);
   assert.equal(dispatches, 1);
   await a('delete-notification', { id: urgent.id });
-  const pending = notifications.mail.exchange('Bearer testing', {}, due).pending;
+  const pending = (await notifications.mail.exchange('Bearer testing', {}, due)).pending;
   assert.deepEqual(
     pending.map((m) => m.kind),
     ['supply'],

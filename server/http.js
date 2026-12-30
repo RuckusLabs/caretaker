@@ -1,10 +1,8 @@
 import { createServer } from 'node:http';
 import { extname } from 'node:path';
 import { openStore } from './store.js';
-import { auth, check } from './auth.js';
-import { alerts } from './alerts.js';
-import { care } from './care.js';
-
+import { check } from './auth.js';
+import { body, handlers } from './api.js';
 import { files } from './assets.js';
 const types = {
   '.jpg': 'image/jpeg',
@@ -17,52 +15,9 @@ const types = {
   '.svg': 'image/svg+xml',
   '.woff2': 'font/woff2',
 };
-async function body(req) {
-  const parts = [];
-  let size = 0;
-  for await (const part of req) {
-    size += part.length;
-    check(size <= 24000, 'Request too large.', 413);
-    parts.push(part);
-  }
-  let value;
-  try {
-    value = JSON.parse(Buffer.concat(parts).toString());
-  } catch {
-    check(false, 'Invalid request.');
-  }
-  check(value && typeof value === 'object' && !Array.isArray(value), 'Invalid request.');
-  for (const key of ['id', 'shift', 'user'])
-    if (value[key] != null) check(Number.isSafeInteger(value[key]) && value[key] > 0, 'Invalid reference.');
-  return value;
-}
-
-export function application(options) {
+export async function application(options) {
   const store = openStore(options.file);
-  const login = auth(store, options);
-  const notifications = alerts(store, options);
-  const service = care(store, notifications);
-  async function api(path, query, req, res) {
-    const get = req.method === 'GET';
-    const b = get ? {} : await body(req);
-    if (!get && path === 'mail') return notifications.mail.exchange(req.headers.authorization, b);
-    if (!get && ['identify', 'login', 'admin-login'].includes(path)) return login.enter(path, b, req, res);
-    if (!get && path === 'logout') return login.leave(req, res);
-    const user = login.userFor(req);
-    if (path === 'state' && get) {
-      if (!user) return { setup: login.unclaimed(), keyRequired: options.secure };
-      return service.state(user, query);
-    }
-    check(user, 'Please sign in again.', 401);
-    if (get && path === 'location-setting' && !user.admin) return { enabled: !!user.location_enabled };
-    if (get && path === 'report') {
-      check(user.admin, 'Admin access required.', 403);
-      return service.report(query.get('start'), query.get('end'));
-    }
-    if (!get && path === 'person' && user.admin) return login.manage(b);
-    if (!get) return service.update(path, user, b);
-    check(false, 'Unknown endpoint.', 404);
-  }
+  const { api, notifications } = await handlers(store, options);
   const server = createServer(async (req, res) => {
     res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive, noimageindex');
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -101,7 +56,8 @@ export function application(options) {
           'Invalid request origin.',
           403,
         );
-        const result = await api(pathname.slice(5), searchParams, req, res);
+        const payload = req.method === 'GET' ? {} : await body(req);
+        const result = await api(pathname.slice(5), searchParams, req, res, payload);
         res.end(JSON.stringify(result));
       } else {
         const file = ['/', '/admin', '/admin.html'].includes(pathname) ? '/index.html' : pathname;
@@ -119,7 +75,7 @@ export function application(options) {
       );
     }
   });
-  const interval = setInterval(() => notifications.tick(), 30000);
+  const interval = setInterval(async () => notifications.tick(), 30000);
   interval.unref();
   server.on('close', () => {
     clearInterval(interval);

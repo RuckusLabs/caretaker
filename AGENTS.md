@@ -5,13 +5,13 @@ Read [README.md](README.md) for the caregiver and admin workflows. The app serve
 ## Source map
 
 - Edit the PWA in `public/`. The signed-in shell is in `app.js`. Admin calendar, payroll and profile controls are in `admin.js`. Shared grocery controls are in `groceries.js`. Shared formatting, dialogs and permission prompts are in `common.js`.
-- `server/http.js` handles HTTP and session boundaries. `auth.js` manages identities and caregiver settings. `care.js` builds role-specific state, applies actions and calculates reports. Enforce permission checks on the server for every action.
-- `server/store.js` opens SQLite and applies migrations on startup. Use additive, repeatable migrations and test upgrades with synthetic older records. Use server timestamps and integer cents.
+- `supabase/functions/caretaker/index.js` serves production. `server/http.js` serves local development. Both use `server/api.js` for routing and session boundaries. `auth.js` manages identities and caregiver settings. `care.js` builds role-specific state, applies actions and calculates reports. Enforce permission checks on the server for every action.
+- `server/postgres.js` binds SQL parameters on a single PostgreSQL transaction per request. The Edge Function takes a transaction lock for this household and sends Web Push after commit. `server/store.js` provides the local SQLite store. `server/domain.js` holds shared rules. Await database calls, keep queries compatible with both stores and test schema changes with synthetic records. Use server timestamps and integer cents.
 - `server/schedule.js` manages weekly series and exceptions. For temporary coverage, change only the requested occurrences. Check the adjacent dates and the next regular rotation. Keep real assignments in the private database.
 - `server/completed.js` corrects completed time entries and removes individual occurrences. Check the revision before writing. Preserve original punches for location checks, the rate snapshot and task timestamps. Removed shifts must stay out of reports, household activity, caregiver history and pending location reviews. Keep the exception for a removed weekly occurrence.
 - `server/location.js`, `alerts.js` and `mail.js` handle location checks, reminders and email. Treat each caregiver's location, missed check-in and clock-out settings independently. Preserve event deduplication, the 15-minute grace period and cancellation checks at dispatch. Use simulated push and mail for tests.
 - Keep grocery verification separate from the current checkmark. Unchecking preserves the last verified date. Only admins can remove entries. Filter removed items from reads, updates and reorder validation.
-- The root HTML files redirect old bookmarks. The Supabase prototype, legacy client and weekly email job are retired.
+- The root HTML files redirect old bookmarks. Keep the retired client and prototype SQL in `legacy/` separate from the current Supabase migrations. Leave the legacy weekly email job disabled.
 
 ## Privacy and data
 
@@ -25,9 +25,7 @@ This is a public repository. Use fictional data in tests, documentation and scre
 
 ## Release
 
-The source repository, static site and running service are separate. Check the active branches and outstanding changes before publishing. Preserve unrelated work.
-
-1. Before a live schema change, use SQLite's online backup to a private location and verify the backup with `PRAGMA integrity_check`. Compare installed files with the last release before copying changed server or public files to the Mac installation described in the README.
-2. Restart the `local.ruckuslabs.caretaker` launch agent to load code and assets. Check the unauthenticated API state endpoint and database integrity. Release compatible API changes before the UI that depends on them.
-3. Build with `PUBLIC_URL=https://api.example.org node scripts/build-site.mjs ../ruckuslabs.co/caretaker`, substituting the configured HTTPS API origin. The builder versions the modules and CSS and copies only assets listed in `server/assets.js`. Review the generated diff in the site repository.
-4. Push the source and generated site changes to their respective tracked branches. Check the Pages deployment, the public caregiver and admin entry points, and the deployed asset versions. Keep deployments and verification separate from real sign-ins, notifications and schedule edits.
+1. Production runs entirely on Supabase, GitHub Pages and GitHub Actions. Follow the [release instructions](README.md#release-changes). Verify the project reference, account and branch before deployment. Keep database changes in new files under `supabase/migrations/`. Back up the private schema before changes. Never reset a production project or point it at a local SQLite file.
+2. Preserve the private schema, row-level security and denied browser grants. Caretaker validates its own device-bound sessions. Keep privileged endpoints separate from browser requests. The worker uses Vault and the mail queue uses a separate shared secret.
+3. Run all tests, including the PostgreSQL integration test. Deploy compatible Edge Function changes first. Verify production Cron and a recent successful worker HTTP response. Use the workflow's verification-only mode for mail checks.
+4. Rebuild the PWA with the HTTPS function base path and matching region. Review the versioned assets, CSP and both sign-in pages in the website repository. Push both repositories when publishing. Wait for GitHub Pages, then verify the live app reaches Supabase without a local service or tunnel.

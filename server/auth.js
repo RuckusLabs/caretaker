@@ -1,3 +1,4 @@
+import { Buffer } from 'node:buffer';
 import { randomBytes, randomInt, createHash, scrypt, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 const derive = promisify(scrypt);
@@ -44,35 +45,35 @@ export function auth(store, options) {
             .find((c) => c.startsWith(cookieName + '='))
             ?.split('=')[1] || '',
     );
-  const userFor = (req) =>
+  const userFor = async (req) =>
     one(
-      `SELECT u.*,s.id AS session,s.announcement_through FROM sessions s JOIN users u ON u.id=s.user
+      `SELECT u.*,s.id AS session,s.announcement_through FROM sessions s JOIN users u ON u.id=s."user"
     WHERE s.id=? AND s.expires>? AND u.archived=0`,
       key(req),
       Date.now(),
     );
-  const unclaimed = () => !one('SELECT 1 FROM users WHERE admin=1');
-  function limit(key, maximum) {
-    run('DELETE FROM limits WHERE expires<=?', Date.now());
-    run(
-      `INSERT INTO limits VALUES(?,1,?) ON CONFLICT(key) DO UPDATE SET attempts=attempts+1`,
+  const unclaimed = async () => !(await one('SELECT 1 FROM users WHERE admin=1'));
+  async function limit(key, maximum) {
+    await run('DELETE FROM limits WHERE expires<=?', Date.now());
+    await run(
+      `INSERT INTO limits VALUES(?,1,?) ON CONFLICT(key) DO UPDATE SET attempts=limits.attempts+1`,
       key,
       Date.now() + 15 * minute,
     );
     check(
-      one('SELECT attempts FROM limits WHERE key=?', key).attempts <= maximum,
+      (await one('SELECT attempts FROM limits WHERE key=?', key)).attempts <= maximum,
       'Too many attempts. Try again in 15 minutes.',
       429,
     );
   }
-  function revoke(id) {
-    run('DELETE FROM sessions WHERE user=?', id);
-    run('DELETE FROM subscriptions WHERE user=?', id);
+  async function revoke(id) {
+    await run('DELETE FROM sessions WHERE "user"=?', id);
+    await run('DELETE FROM subscriptions WHERE "user"=?', id);
   }
-  function invite(id) {
+  async function invite(id) {
     const code = String(randomInt(10000000, 100000000));
-    revoke(id);
-    run(
+    await revoke(id);
+    await run(
       'UPDATE users SET password=NULL,invitation=?,expires=? WHERE id=?',
       digest(code),
       Date.now() + 7 * 86400000,
@@ -84,7 +85,7 @@ export function auth(store, options) {
   async function enter(path, b, req, res) {
     const ip =
       (options.proxy && req.headers['x-forwarded-for']?.split(',').at(-1).trim()) || req.socket.remoteAddress;
-    limit('ip:' + ip, 80);
+    await limit('ip:' + ip, 80);
     if (options.secure)
       check(
         /^[a-f0-9-]{36}$/.test(req.headers['x-caretaker-device'] || ''),
@@ -96,7 +97,7 @@ export function auth(store, options) {
       const email = field(b.email, 254).toLowerCase();
       check(/^\S+@\S+\.\S+$/.test(email), 'Enter a valid email address.');
       check(typeof b.password === 'string' && b.password.length <= 256, 'Check your password.');
-      if (unclaimed()) {
+      if (await unclaimed()) {
         check(
           !options.secure || (options.setupKey && b.setupKey === options.setupKey),
           'Use the setup key from the server to create the first admin.',
@@ -104,24 +105,27 @@ export function auth(store, options) {
         );
         check(b.password.length >= 12, 'Choose a password with at least 12 characters.');
         const password = await hash(b.password);
-        check(unclaimed(), 'This home already has an admin.', 409);
-        run('INSERT INTO users (name,email,password,admin) VALUES(?,?,?,1)', 'Admin', email, password);
-        user = one('SELECT * FROM users WHERE admin=1');
+        check(await unclaimed(), 'This home already has an admin.', 409);
+        await run('INSERT INTO users (name,email,password,admin) VALUES(?,?,?,1)', 'Admin', email, password);
+        user = await one('SELECT * FROM users WHERE admin=1');
       } else {
-        limit('admin:' + digest(email), 8);
-        user = one('SELECT * FROM users WHERE admin=1 AND email=?', email);
+        await limit('admin:' + digest(email), 8);
+        user = await one('SELECT * FROM users WHERE admin=1 AND email=?', email);
         check(await verify(b.password, user?.password), 'Check your email and password.', 401);
-        run('DELETE FROM limits WHERE key=?', 'admin:' + digest(email));
+        await run('DELETE FROM limits WHERE key=?', 'admin:' + digest(email));
       }
     } else {
       check(typeof b.last === 'string' && /^\d{4}$/.test(b.last), 'Enter four phone digits.');
-      user = one('SELECT * FROM users WHERE substr(phone,-4)=? AND archived=0 AND admin=0', b.last);
+      user = await one(
+        'SELECT * FROM users WHERE substr(phone,length(phone)-3)=? AND archived=0 AND admin=0',
+        b.last,
+      );
       if (path === 'identify') {
         check(user, 'No match. Check the digits or ask your admin to add you.', 404);
         return { first: !user.password };
       }
       check(typeof b.pin === 'string' && /^\d{4}$/.test(b.pin), 'Enter a four-digit PIN.');
-      limit('pin:' + b.last, 6);
+      await limit('pin:' + b.last, 6);
       const wrong = 'Check your phone digits and PIN.';
       check(user, wrong, 401);
       if (!user.password) {
@@ -133,13 +137,15 @@ export function auth(store, options) {
         );
         const password = await hash(b.pin);
         check(
-          run(
-            `UPDATE users SET password=?,invitation=NULL,expires=NULL
+          (
+            await run(
+              `UPDATE users SET password=?,invitation=NULL,expires=NULL
           WHERE id=? AND password IS NULL AND invitation=? AND archived=0 AND expires>?`,
-            password,
-            user.id,
-            user.invitation,
-            Date.now(),
+              password,
+              user.id,
+              user.invitation,
+              Date.now(),
+            )
           ).changes,
           invalid,
           401,
@@ -147,18 +153,18 @@ export function auth(store, options) {
       } else {
         check(
           (await verify(b.pin, user.password)) &&
-            one('SELECT 1 FROM users WHERE id=? AND password=? AND archived=0', user.id, user.password),
+            (await one('SELECT 1 FROM users WHERE id=? AND password=? AND archived=0', user.id, user.password)),
           wrong,
           401,
         );
       }
-      run('DELETE FROM limits WHERE key=?', 'pin:' + b.last);
+      await run('DELETE FROM limits WHERE key=?', 'pin:' + b.last);
     }
     const value = token();
     const seconds = user.admin ? 4 * 3600 : 16 * 3600;
-    run('DELETE FROM sessions WHERE expires<=? OR id=?', Date.now(), key(req));
-    run(
-      `INSERT INTO sessions(id,user,expires,announcement_through)
+    await run('DELETE FROM sessions WHERE expires<=? OR id=?', Date.now(), key(req));
+    await run(
+      `INSERT INTO sessions(id,"user",expires,announcement_through)
       SELECT ?,?,?,coalesce(max(id),0) FROM announcements`,
       sessionId(req, value),
       user.id,
@@ -168,25 +174,25 @@ export function auth(store, options) {
     res.setHeader('Set-Cookie', cookie(value, seconds));
     return { ok: true };
   }
-  function leave(req, res) {
-    run('DELETE FROM sessions WHERE id=?', key(req));
+  async function leave(req, res) {
+    await run('DELETE FROM sessions WHERE id=?', key(req));
     if (!crossSite(req)) res.setHeader('Set-Cookie', cookie('', 0));
     return { ok: true };
   }
-  function manage(b) {
-    return transaction(() => {
-      const current = b.id && one('SELECT * FROM users WHERE id=? AND admin=0 AND archived=0', b.id);
+  async function manage(b) {
+    return transaction(async () => {
+      const current = b.id && (await one('SELECT * FROM users WHERE id=? AND admin=0 AND archived=0', b.id));
       if (b.id) check(current, 'Caregiver not found.', 404);
       if (b.action === 'reset' && current) return invite(b.id);
       if (b.action === 'archive' && current) {
         check(
-          !one('SELECT id FROM shifts WHERE user=? AND exited IS NULL', b.id),
+          !(await one('SELECT id FROM shifts WHERE "user"=? AND exited IS NULL', b.id)),
           'Clock out before removing this caregiver.',
         );
-        revoke(b.id);
-        run('UPDATE users SET archived=1,password=NULL,invitation=NULL WHERE id=?', b.id);
-        run(
-          'DELETE FROM schedule WHERE user=? AND id NOT IN (SELECT plan FROM shifts WHERE plan IS NOT NULL)',
+        await revoke(b.id);
+        await run('UPDATE users SET archived=1,password=NULL,invitation=NULL WHERE id=?', b.id);
+        await run(
+          'DELETE FROM schedule WHERE "user"=? AND id NOT IN (SELECT plan FROM shifts WHERE plan IS NOT NULL)',
           b.id,
         );
         return { ok: true };
@@ -207,27 +213,29 @@ export function auth(store, options) {
       const missedFrom = alertsFrom(b.missedCheckInAlerts, current?.missed_alerts_from);
       const remindersFrom = alertsFrom(b.clockOutReminders, current?.clock_out_reminders_from);
       check(
-        !one(
-          'SELECT 1 FROM users WHERE substr(phone,-4)=? AND archived=0 AND id<>?',
+        !(await one(
+          'SELECT 1 FROM users WHERE substr(phone,length(phone)-3)=? AND archived=0 AND id<>?',
           phone.slice(-4),
           current?.id ?? 0,
-        ),
+        )),
         'Another caregiver uses those last four digits. Use a different number.',
         409,
       );
       if (!current) {
-        const id = run(
-          'INSERT INTO users(name,phone,rate,location_enabled,missed_alerts_from,clock_out_reminders_from) VALUES(?,?,?,?,?,?)',
-          name,
-          phone,
-          b.rate,
-          enabled,
-          missedFrom,
-          remindersFrom,
+        const id = (
+          await run(
+            'INSERT INTO users(name,phone,rate,location_enabled,missed_alerts_from,clock_out_reminders_from) VALUES(?,?,?,?,?,?)',
+            name,
+            phone,
+            b.rate,
+            enabled,
+            missedFrom,
+            remindersFrom,
+          )
         ).lastInsertRowid;
         return invite(id);
       }
-      run(
+      await run(
         'UPDATE users SET name=?,phone=?,rate=?,location_enabled=?,missed_alerts_from=?,clock_out_reminders_from=? WHERE id=?',
         name,
         phone,
@@ -238,7 +246,7 @@ export function auth(store, options) {
         b.id,
       );
       if (current.missed_alerts_from !== null && missedFrom === null) {
-        run(
+        await run(
           "UPDATE outbox SET canceled=? WHERE caregiver=? AND kind='missed' AND sent IS NULL AND canceled IS NULL",
           Date.now(),
           b.id,
@@ -246,13 +254,13 @@ export function auth(store, options) {
       }
       if (current.location_enabled && !enabled) {
         // Close any outstanding request before a late GPS reading or timeout can arrive.
-        run(
+        await run(
           `UPDATE location_checks SET status='disabled',needs_review=0
-          WHERE status='pending' AND shift IN (SELECT id FROM shifts WHERE user=?)`,
+          WHERE status='pending' AND shift IN (SELECT id FROM shifts WHERE "user"=?)`,
           b.id,
         );
       }
-      return current.phone !== phone ? invite(b.id) : { ok: true };
+      return current.phone !== phone ? await invite(b.id) : { ok: true };
     });
   }
   return { userFor, unclaimed, manage, enter, leave };

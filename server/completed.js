@@ -1,6 +1,6 @@
 import { check } from './auth.js';
 import { date } from './schedule.js';
-import { instant, phoenix } from './store.js';
+import { instant, phoenix } from './domain.js';
 
 // The editor displays minutes. Preserve seconds and milliseconds for untouched
 // punches so a note correction cannot push a shift across a payroll threshold.
@@ -14,31 +14,32 @@ function punch(day, time, saved, original) {
   return instant(day, time);
 }
 
-function removeOccurrence(store, shift, now) {
+async function removeOccurrence(store, shift, now) {
   const { run, one } = store;
   // Reserve the shift ID. Old clients must never be able to modify a replacement
   // record, and a removed plan must never become a missed check-in.
-  run('UPDATE shifts SET removed=?,plan=NULL WHERE id=?', now, shift.id);
-  run('UPDATE location_checks SET needs_review=0 WHERE shift=?', shift.id);
-  const cancel = (event) =>
+  await run('UPDATE shifts SET removed=?,plan=NULL WHERE id=?', now, shift.id);
+  await run('UPDATE location_checks SET needs_review=0 WHERE shift=?', shift.id);
+  const cancel = async (event) =>
     run('UPDATE outbox SET canceled=? WHERE event=? AND sent IS NULL AND canceled IS NULL', now, event);
-  cancel('location-' + shift.id + '-in');
-  cancel('location-' + shift.id + '-out');
+  await cancel('location-' + shift.id + '-in');
+  await cancel('location-' + shift.id + '-out');
   if (!shift.plan) return;
-  const plan = one('SELECT * FROM schedule WHERE id=?', shift.plan);
-  cancel(['missed', plan.id, plan.user, plan.day, plan.start].join('-'));
-  if (plan.series) run('INSERT OR IGNORE INTO weekly_skips(series,day) VALUES(?,?)', plan.series, plan.day);
-  run('DELETE FROM schedule WHERE id=?', plan.id);
+  const plan = await one('SELECT * FROM schedule WHERE id=?', shift.plan);
+  await cancel(['missed', plan.id, plan.user, plan.day, plan.start].join('-'));
+  if (plan.series)
+    await run('INSERT INTO weekly_skips(series,day) VALUES(?,?) ON CONFLICT DO NOTHING', plan.series, plan.day);
+  await run('DELETE FROM schedule WHERE id=?', plan.id);
 }
 
-export function changeCompletedShift(store, body, remove) {
-  return store.transaction(() => {
-    const s = store.one('SELECT * FROM shifts WHERE id=? AND removed IS NULL', body.id ?? 0);
+export async function changeCompletedShift(store, body, remove) {
+  return store.transaction(async () => {
+    const s = await store.one('SELECT * FROM shifts WHERE id=? AND removed IS NULL', body.id ?? 0);
     check(s?.exited != null, 'This completed shift is unavailable. Refresh and try again.', 409);
     check(s.revision === body.revision, 'This shift changed. Refresh and review it before trying again.', 409);
     const now = Date.now();
     if (remove) {
-      removeOccurrence(store, s, now);
+      await removeOccurrence(store, s, now);
       return { ok: true };
     }
     const entered = punch(s.day, body.start, s.entered, s.original_entered);
@@ -48,19 +49,19 @@ export function changeCompletedShift(store, body, remove) {
       check(exited > entered, 'Clock-out must be after clock-in.');
       check(exited <= now, 'Clock-out cannot be in the future.');
       check(
-        !store.one(
-          `SELECT 1 FROM shifts WHERE user=? AND id<>? AND removed IS NULL
+        !(await store.one(
+          `SELECT 1 FROM shifts WHERE "user"=? AND id<>? AND removed IS NULL
            AND entered<? AND (exited IS NULL OR exited>?)`,
           s.user,
           s.id,
           exited,
           entered,
-        ),
+        )),
         'These hours overlap another shift for this caregiver.',
         409,
       );
     }
-    store.run(
+    await store.run(
       `UPDATE shifts SET original_entered=coalesce(original_entered,entered),
        original_exited=coalesce(original_exited,exited), entered=?, exited=?, notes=?, revision=revision+1 WHERE id=?`,
       entered,

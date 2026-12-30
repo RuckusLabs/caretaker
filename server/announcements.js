@@ -4,31 +4,33 @@ export function announcements(store) {
   const { one, all, run, transaction } = store;
   // A session can see only announcements published before it was created.
   // One-time receipts follow the person. Persistent dismissals follow the login.
-  function next(user) {
+  async function next(user) {
     return (
-      one(
+      (await one(
         `SELECT a.id,a.title,a.body,a.created,a.persistent FROM announcements a
       JOIN announcement_recipients r ON r.announcement=a.id
-      WHERE r.user=? AND (r.acknowledged IS NULL OR a.persistent=1) AND a.ended IS NULL AND a.id<=?
+      WHERE r."user"=? AND (r.acknowledged IS NULL OR a.persistent=1) AND a.ended IS NULL AND a.id<=?
       AND NOT EXISTS (SELECT 1 FROM announcement_dismissals WHERE session=? AND announcement=a.id)
       ORDER BY a.id LIMIT 1`,
         user.id,
         user.announcement_through ?? 0,
         user.session ?? '',
-      ) ?? null
+      )) ?? null
     );
   }
-  function list() {
-    return all('SELECT * FROM announcements WHERE ended IS NULL ORDER BY id DESC').map((a) => ({
-      ...a,
-      recipients: all(
-        `SELECT u.name,r.acknowledged,u.archived FROM announcement_recipients r
-        JOIN users u ON r.user=u.id WHERE r.announcement=? ORDER BY u.name`,
-        a.id,
-      ),
-    }));
+  async function list() {
+    return Promise.all(
+      (await all('SELECT * FROM announcements WHERE ended IS NULL ORDER BY id DESC')).map(async (a) => ({
+        ...a,
+        recipients: await all(
+          `SELECT u.name,r.acknowledged,u.archived FROM announcement_recipients r
+        JOIN users u ON r."user"=u.id WHERE r.announcement=? ORDER BY u.name`,
+          a.id,
+        ),
+      })),
+    );
   }
-  function publish(b) {
+  async function publish(b) {
     const body = field(b.body, 2000);
     check(b.persistent === undefined || typeof b.persistent === 'boolean', 'Choose how often to show it.');
     check(b.title == null || typeof b.title === 'string', 'Enter a title.');
@@ -44,8 +46,10 @@ export function announcements(store) {
           new Set(selected).size === selected.length),
       'Choose one or more caregivers.',
     );
-    return transaction(() => {
-      const active = new Set(all('SELECT id FROM users WHERE archived=0 AND admin=0').map((row) => row.id));
+    return transaction(async () => {
+      const active = new Set(
+        (await all('SELECT id FROM users WHERE archived=0 AND admin=0')).map((row) => row.id),
+      );
       const recipients = selected ?? [...active];
       check(
         recipients.length && recipients.every((id) => active.has(id)),
@@ -57,65 +61,67 @@ export function announcements(store) {
           : recipients.length === 1
             ? 'one'
             : 'selected';
-      const id = run(
-        'INSERT INTO announcements(title,body,created,audience,persistent) VALUES(?,?,?,?,?)',
-        title,
-        body,
-        Date.now(),
-        audience,
-        Number(b.persistent ?? false),
+      const id = (
+        await run(
+          'INSERT INTO announcements(title,body,created,audience,persistent) VALUES(?,?,?,?,?)',
+          title,
+          body,
+          Date.now(),
+          audience,
+          Number(b.persistent ?? false),
+        )
       ).lastInsertRowid;
       for (const user of recipients)
-        run('INSERT INTO announcement_recipients(announcement,user) VALUES(?,?)', id, user);
+        await run('INSERT INTO announcement_recipients(announcement,"user") VALUES(?,?)', id, user);
       return { id, count: recipients.length };
     });
   }
-  function frequency(b) {
+  async function frequency(b) {
     check(typeof b.persistent === 'boolean', 'Choose how often to show it.');
-    return transaction(() => {
-      const current = one('SELECT persistent FROM announcements WHERE id=? AND ended IS NULL', b.id ?? 0);
+    return transaction(async () => {
+      const current = await one('SELECT persistent FROM announcements WHERE id=? AND ended IS NULL', b.id ?? 0);
       check(current, 'This announcement is no longer active.', 404);
       if (!current.persistent && b.persistent) {
         // Do not interrupt someone already signed in when an old notice starts repeating.
-        run(
-          `INSERT OR IGNORE INTO announcement_dismissals(session,announcement)
-          SELECT s.id,r.announcement FROM sessions s JOIN announcement_recipients r ON r.user=s.user
-          WHERE r.announcement=? AND r.acknowledged IS NOT NULL`,
+        await run(
+          `INSERT INTO announcement_dismissals(session,announcement)
+          SELECT s.id,r.announcement FROM sessions s JOIN announcement_recipients r ON r."user"=s."user"
+          WHERE r.announcement=? AND r.acknowledged IS NOT NULL ON CONFLICT DO NOTHING`,
           b.id,
         );
       }
-      run('UPDATE announcements SET persistent=? WHERE id=?', Number(b.persistent), b.id);
+      await run('UPDATE announcements SET persistent=? WHERE id=?', Number(b.persistent), b.id);
       return { ok: true };
     });
   }
-  function end(b) {
+  async function end(b) {
     check(
-      run('UPDATE announcements SET ended=? WHERE id=? AND ended IS NULL', Date.now(), b.id ?? 0).changes,
+      (await run('UPDATE announcements SET ended=? WHERE id=? AND ended IS NULL', Date.now(), b.id ?? 0)).changes,
       'This announcement is no longer active.',
       404,
     );
     return { ok: true };
   }
-  function acknowledge(user, b) {
-    return transaction(() => {
-      const notice = one(
+  async function acknowledge(user, b) {
+    return transaction(async () => {
+      const notice = await one(
         `SELECT a.persistent FROM announcement_recipients r
         JOIN announcements a ON a.id=r.announcement
-        WHERE r.user=? AND a.id=? AND a.id<=?`,
+        WHERE r."user"=? AND a.id=? AND a.id<=?`,
         user.id,
         b.id ?? 0,
         user.announcement_through ?? 0,
       );
       check(notice, 'Announcement unavailable.', 404);
-      const dismissal = run(
-        'INSERT OR IGNORE INTO announcement_dismissals(session,announcement) VALUES(?,?)',
+      const dismissal = await run(
+        'INSERT INTO announcement_dismissals(session,announcement) VALUES(?,?) ON CONFLICT DO NOTHING',
         user.session,
         b.id,
       );
       if (dismissal.changes && b.dismissOnly !== true) {
-        run(
+        await run(
           `UPDATE announcement_recipients SET acknowledged=?
-          WHERE user=? AND announcement=? AND (acknowledged IS NULL OR ?=1)`,
+          WHERE "user"=? AND announcement=? AND (acknowledged IS NULL OR ?=1)`,
           Date.now(),
           user.id,
           b.id,

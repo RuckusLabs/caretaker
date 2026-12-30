@@ -51,6 +51,7 @@ export function toast(text) {
   tid = setTimeout(() => ($('#toast').hidden = true), 4000);
 }
 const apiHost = $('meta[name="caretaker-api"]')?.content || '';
+const apiRegion = $('meta[name="caretaker-region"]')?.content;
 const storageKey = 'caretaker-session';
 export async function api(path, data, signal) {
   const device = localStorage.getItem('caretaker-device') || crypto.randomUUID();
@@ -58,8 +59,10 @@ export async function api(path, data, signal) {
   const headers = { 'X-Caretaker-Device': device };
   const token = sessionStorage.getItem(storageKey);
   if (apiHost && token) headers.Authorization = 'Bearer ' + token;
+  const url = new URL(apiHost + '/api/' + path, location.origin);
+  if (apiRegion) url.searchParams.set('forceFunctionRegion', apiRegion);
   const res = await fetch(
-    apiHost + '/api/' + path,
+    url,
     data
       ? {
           signal,

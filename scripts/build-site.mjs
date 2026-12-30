@@ -5,7 +5,18 @@ import { resolve } from 'node:path';
 import { files } from '../server/assets.js';
 const dest = resolve(process.argv[2] || 'dist');
 const host = new URL(process.env.PUBLIC_URL);
-if (host.protocol !== 'https:') throw Error('Set PUBLIC_URL to the HTTPS API origin.');
+if (
+  host.protocol !== 'https:' ||
+  host.username ||
+  host.password ||
+  host.search ||
+  host.hash ||
+  !/^\/[a-z0-9_/-]*$/i.test(host.pathname)
+)
+  throw Error('Set PUBLIC_URL to the HTTPS API base path.');
+const api = host.href.replace(/\/$/, '');
+const region = process.env.FUNCTION_REGION || '';
+if (!/^[a-z0-9-]*$/.test(region)) throw Error('Invalid function region.');
 mkdirSync(dest, { recursive: true });
 // Keep the entry point and its module imports together across static host cache updates.
 const hash = createHash('sha256');
@@ -24,7 +35,8 @@ for (const [name, source] of files) {
   if (name === '/index.html') {
     const html = file.toString().replace(
       '<title>',
-      `<meta name="caretaker-api" content="${host.origin}">
+      `<meta name="caretaker-api" content="${api}">
+  <meta name="caretaker-region" content="${region}">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' ${host.origin}; base-uri 'none'; form-action 'self'; object-src 'none'">
   <title>`,
     );

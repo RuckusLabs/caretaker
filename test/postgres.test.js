@@ -1,0 +1,123 @@
+import { PGlite } from '@electric-sql/pglite';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { postgresStore } from '../server/postgres.js';
+import { handlers } from '../server/api.js';
+import { instant, phoenix } from '../server/domain.js';
+import { weekday } from '../server/schedule.js';
+
+test('PostgreSQL runs private sign-in, schedules, task records, alerts, grocery changes and payroll', async (t) => {
+  const db = new PGlite();
+  t.after(() => db.close());
+  const schema = readFileSync(
+    new URL('../supabase/migrations/20261230010000_caretaker.sql', import.meta.url),
+    'utf8',
+  );
+  await db.exec(
+    'CREATE ROLE anon;CREATE ROLE authenticated;' + schema + 'SET search_path = caretaker,pg_catalog;',
+  );
+  const store = postgresStore(async (sql, args) => {
+    const r = await db.query(sql, args);
+    return Object.assign(r.rows, { count: r.affectedRows });
+  });
+  assert.equal(
+    (await store.one("select has_schema_privilege('anon','caretaker','USAGE') as access")).access,
+    false,
+  );
+  await store.run("INSERT INTO settings VALUES('routines',?)", JSON.stringify({ bath: [0], sheets: [2] }));
+  for (const k of ['morning', 'evening'])
+    await store.run('INSERT INTO templates VALUES(?,?)', k, JSON.stringify(['Help with meals']));
+  const webOrigin = 'https://example.org';
+  const { api, notifications } = await handlers(store, { webOrigin, send: async () => {}, mailKey: 'test' });
+  function client() {
+    const headers = { origin: webOrigin, 'x-caretaker-device': randomUUID() };
+    return async (path, b, query = {}) => {
+      const result = await api(
+        path,
+        new URLSearchParams(query),
+        { headers, socket: { remoteAddress: 'test' }, method: b ? 'POST' : 'GET' },
+        {},
+        b || {},
+      );
+      if (result.token) headers.authorization = 'Bearer ' + result.token;
+      return result;
+    };
+  }
+  const a = client(),
+    c = client();
+  await a('admin-login', { email: 'demo@example.org', password: 'synthetic-example' });
+  const { code } = await a('person', { name: 'Demo', phone: '2025550153', rate: 2200 });
+  const { day, people } = await a('state');
+  const user = people[0].id;
+  await a('person', {
+    id: user,
+    name: 'Demo',
+    phone: '2025550153',
+    rate: 2200,
+    missedCheckInAlerts: false,
+    clockOutReminders: false,
+  });
+  await a('announce', {
+    title: 'Reminder',
+    body: 'Welcome',
+    audience: 'selected',
+    users: [user],
+    persistent: true,
+  });
+  const plan = { day, user, kind: 'morning', start: '07:00', end: '13:00', weekdays: [weekday(day)] };
+  await a('plan', plan);
+  await c('login', { last: '0153', pin: '5050', code });
+  const notice = (await c('state')).announcement;
+  await c('acknowledge', { id: notice.id });
+  await a('announcement-frequency', { id: notice.id, persistent: false });
+  await c('grocery', { title: 'Bread' });
+  await c('grocery', { title: 'Tea' });
+  const items = (await a('state')).groceries.map((i) => i.id);
+  await c('grocery-order', { order: items.toReversed(), original: items });
+  await a('remove-grocery', { id: items[0] });
+  await c('grocery', { id: items[1], bought: true });
+  await c('stock', { item: 'Gloves', level: 'Low' });
+  await c('stock', { item: 'Gloves', level: 'Stocked' });
+  await a('set-home', { latitude: 33, longitude: -111, radius: 26400 });
+  const { id } = await c('clock-in', { kind: 'morning', shareLocation: true });
+  await c('location', {
+    shift: id,
+    phase: 'in',
+    latitude: 33,
+    longitude: -111,
+    accuracy: 30,
+    timestamp: Date.now(),
+  });
+  const active = (await c('state')).active;
+  await c('task', { id: active.tasks.find((t) => t.activity === 'bath').id, shift: id, done: true });
+  await c('clock-out', { shift: id, notes: 'All done' });
+  await notifications.tick();
+  const done = (await a('state')).shifts[0];
+  assert.equal(done.locations.in, 'inside');
+  assert.equal((await c('state')).latest.bath.name, 'Demo');
+  assert.equal(typeof done.entered, 'number');
+  await a('edit-completed', {
+    id,
+    revision: 0,
+    start: phoenix(done.entered).time,
+    end: phoenix(done.exited).time,
+    endDay: day,
+    notes: 'Corrected',
+  });
+  const report = () => a('report', null, { start: day, end: day });
+  assert.equal((await report())[0].notes, 'Corrected');
+  await a('remove-completed', { id, revision: 1 });
+  assert.deepEqual(Array.from(await report()), []);
+  assert.equal((await c('state')).latest.bath, null);
+  await notifications.tick(instant(day, '23:59'));
+  assert.ok(
+    (await notifications.mail.exchange('Bearer test', {}, Date.now() + 900001)).pending.some(
+      (m) => m.kind === 'supply',
+    ),
+  );
+  await c('logout', {});
+  await c('login', { last: '0153', pin: '5050' });
+  assert.equal((await c('state')).announcement, null);
+});

@@ -1,5 +1,5 @@
 import { check, field } from './auth.js';
-import { checklist, instant, optional, phoenix, supplies, templates, windows } from './store.js';
+import { checklist, instant, optional, phoenix, supplies, templates, windows } from './domain.js';
 
 import { announcements } from './announcements.js';
 import { changeCompletedShift } from './completed.js';
@@ -10,28 +10,30 @@ export function care(store, alerts) {
   const { one, all, run, transaction } = store;
   const location = locations(store);
   const notices = announcements(store);
-  const routines = () => JSON.parse(one("SELECT value FROM settings WHERE key='routines'").value);
-  const tasks = (id) => all('SELECT * FROM tasks WHERE shift=? ORDER BY id', id);
+  const routines = async () => JSON.parse((await one("SELECT value FROM settings WHERE key='routines'")).value);
+  const tasks = async (id) => all('SELECT * FROM tasks WHERE shift=? ORDER BY id', id);
   // Show a same-day completion from another shift without assigning credit to the wrong caregiver.
-  function shiftTasks(shift) {
+  async function shiftTasks(shift) {
     const start = instant(shift.day, '00:00');
     const end = Math.min(start + 86400000, shift.exited ? shift.exited + 1 : Infinity);
-    return tasks(shift.id).map((t) => {
-      if (!t.scheduled || t.done) return t;
-      const covered = one(
-        `SELECT t.done,s.name FROM tasks t JOIN shifts s ON s.id=t.shift
+    return Promise.all(
+      (await tasks(shift.id)).map(async (t) => {
+        if (!t.scheduled || t.done) return t;
+        const covered = await one(
+          `SELECT t.done,s.name FROM tasks t JOIN shifts s ON s.id=t.shift
         WHERE s.removed IS NULL AND t.activity=? AND t.done>=? AND t.done<? AND t.shift<>? ORDER BY t.done DESC,t.id DESC LIMIT 1`,
-        t.activity,
-        start,
-        end,
-        shift.id,
-      );
-      return covered ? { ...t, covered } : t;
-    });
+          t.activity,
+          start,
+          end,
+          shift.id,
+        );
+        return covered ? { ...t, covered } : t;
+      }),
+    );
   }
-  const open = (id) =>
-    one('SELECT id,day,entered,kind,plan,routine_seen FROM shifts WHERE user=? AND exited IS NULL', id);
-  function state(user, query) {
+  const open = async (id) =>
+    one('SELECT id,day,entered,kind,plan,routine_seen FROM shifts WHERE "user"=? AND exited IS NULL', id);
+  async function state(user, query) {
     const now = Date.now(),
       { day, time } = phoenix(now);
     const month = (user.admin && query.get('month')) || day.slice(0, 7);
@@ -39,9 +41,9 @@ export function care(store, alerts) {
     const last = offset(offset(first, 31).slice(0, 7) + '-01', -1);
     const from = offset(first, -weekday(first)),
       to = offset(last, 6 - weekday(last));
-    ensureSchedule(store, day, to);
+    await ensureSchedule(store, day, to);
     const status = {
-      routines: routines(),
+      routines: await routines(),
       now,
       day,
       time,
@@ -50,24 +52,26 @@ export function care(store, alerts) {
       supplies,
       user: { name: user.name, id: user.id, admin: !!user.admin },
       pushKey: alerts.publicKey,
-      messages: all(
+      messages: await all(
         `SELECT m.*,o.id AS mail,o.kind,o.sent,o.attempts,o.canceled FROM messages m LEFT JOIN outbox o ON o.message=m.id
-        WHERE m.user=? AND m.deleted IS NULL ORDER BY m.id DESC LIMIT 100`,
+        WHERE m."user"=? AND m.deleted IS NULL ORDER BY m.id DESC LIMIT 100`,
         user.id,
       ),
-      devices: all('SELECT endpoint FROM subscriptions WHERE user=?', user.id).map((s) => s.endpoint),
+      devices: (await all('SELECT endpoint FROM subscriptions WHERE "user"=?', user.id)).map((s) => s.endpoint),
       latest: Object.fromEntries(
-        Object.keys(optional).map((key) => [
-          key,
-          one(
-            `SELECT done, name FROM tasks
-        JOIN shifts ON shift=shifts.id WHERE shifts.removed IS NULL AND activity=? AND done IS NOT NULL ORDER BY done DESC,tasks.id DESC LIMIT 1`,
+        await Promise.all(
+          Object.keys(optional).map(async (key) => [
             key,
-          ) ?? null,
-        ]),
+            (await one(
+              `SELECT done, name FROM tasks
+        JOIN shifts ON shift=shifts.id WHERE shifts.removed IS NULL AND activity=? AND done IS NOT NULL ORDER BY done DESC,tasks.id DESC LIMIT 1`,
+              key,
+            )) ?? null,
+          ]),
+        ),
       ),
-      stock: all('SELECT item,level,note,updated,name FROM stock JOIN users ON users.id=stock.user'),
-      groceries: all(
+      stock: await all('SELECT item,level,note,updated,name FROM stock JOIN users ON users.id=stock."user"'),
+      groceries: await all(
         `SELECT id,title,added,bought,verified FROM groceries WHERE removed IS NULL AND (bought IS NULL OR bought>?)
         ORDER BY bought IS NOT NULL, CASE WHEN bought IS NULL THEN coalesce(sort_id,id) ELSE id END DESC`,
         now - 7 * 86400000,
@@ -76,86 +80,92 @@ export function care(store, alerts) {
     if (!user.admin) {
       status.user.locationEnabled = user.location_enabled !== 0;
       status.user.clockOutReminders = user.clock_out_reminders_from !== null;
-      status.announcement = notices.next(user);
-      const active = open(user.id);
-      status.active = active ? { ...active, tasks: shiftTasks(active) } : null;
-      status.schedule = all(
+      status.announcement = await notices.next(user);
+      const active = await open(user.id);
+      status.active = active ? { ...active, tasks: await shiftTasks(active) } : null;
+      status.schedule = await all(
         `SELECT p.*,s.entered,s.exited FROM schedule p LEFT JOIN shifts s ON s.plan=p.id
-        WHERE p.user=? AND p.day>=? ORDER BY p.day,p.start LIMIT 60`,
+        WHERE p."user"=? AND p.day>=? ORDER BY p.day,p.start LIMIT 60`,
         user.id,
         day,
       );
-      status.history = all(
-        `SELECT id,day,kind,entered,exited FROM shifts WHERE user=? AND exited IS NOT NULL AND removed IS NULL ORDER BY entered DESC LIMIT 10`,
+      status.history = await all(
+        `SELECT id,day,kind,entered,exited FROM shifts WHERE "user"=? AND exited IS NOT NULL AND removed IS NULL ORDER BY entered DESC LIMIT 10`,
         user.id,
       );
     } else {
-      status.announcements = notices.list();
-      status.hasHome = !!location.home();
-      status.templates = templates(store);
+      status.announcements = await notices.list();
+      status.hasHome = !!(await location.home());
+      status.templates = await templates(store);
       status.checklists = Object.fromEntries(
         Object.entries(status.templates).map(([kind, items]) => [kind, checklist(items)]),
       );
-      status.people = all(`SELECT id,name,phone,rate,password IS NOT NULL AS enrolled,expires,location_enabled,
-          missed_alerts_from,clock_out_reminders_from FROM users WHERE admin=0 AND archived=0 ORDER BY name`).map(
-        ({ location_enabled, missed_alerts_from, clock_out_reminders_from, ...person }) => ({
-          ...person,
-          locationEnabled: !!location_enabled,
-          missedCheckInAlerts: missed_alerts_from !== null,
-          clockOutReminders: clock_out_reminders_from !== null,
-        }),
-      );
-      status.schedule = all(
-        `SELECT s.*,u.name,w.weekdays,w.until_day FROM schedule s JOIN users u ON u.id=s.user
+      status.people = (
+        await all(`SELECT id,name,phone,rate,password IS NOT NULL AS enrolled,expires,location_enabled,
+          missed_alerts_from,clock_out_reminders_from FROM users WHERE admin=0 AND archived=0 ORDER BY name`)
+      ).map(({ location_enabled, missed_alerts_from, clock_out_reminders_from, ...person }) => ({
+        ...person,
+        locationEnabled: !!location_enabled,
+        missedCheckInAlerts: missed_alerts_from !== null,
+        clockOutReminders: clock_out_reminders_from !== null,
+      }));
+      status.schedule = await all(
+        `SELECT s.*,u.name,w.weekdays,w.until_day FROM schedule s JOIN users u ON u.id=s."user"
         LEFT JOIN weekly_series w ON w.id=s.series
         WHERE s.day BETWEEN ? AND ? ORDER BY s.day,s.start`,
         from,
         to,
       );
-      status.shifts = all(
-        'SELECT * FROM shifts WHERE removed IS NULL AND day BETWEEN ? AND ? ORDER BY entered',
-        from,
-        to,
-      ).map((s) => ({
-        ...s,
-        locations: location.summary(s, now),
-        tasks: shiftTasks(s),
-      }));
-      status.open = all('SELECT id,name,day,kind,entered FROM shifts WHERE exited IS NULL');
+      status.shifts = await Promise.all(
+        (
+          await all(
+            'SELECT * FROM shifts WHERE removed IS NULL AND day BETWEEN ? AND ? ORDER BY entered',
+            from,
+            to,
+          )
+        ).map(async (s) => ({
+          ...s,
+          locations: await location.summary(s, now),
+          tasks: await shiftTasks(s),
+        })),
+      );
+      status.open = await all('SELECT id,name,day,kind,entered FROM shifts WHERE exited IS NULL');
     }
     return status;
   }
-  function plan(b) {
-    const { day, notices } = transaction(() => savePlan(store, b));
-    for (const [user, body] of notices) alerts.notify(user, body);
+  async function plan(b) {
+    const { day, notices } = await transaction(async () => savePlan(store, b));
+    for (const [user, body] of notices) await alerts.notify(user, body);
     return { ok: true, day };
   }
-  function clockIn(user, b) {
+  async function clockIn(user, b) {
     const now = Date.now(),
       { day } = phoenix(now);
     kind(b.kind);
-    check(!open(user.id), 'You are already clocked in.', 409);
-    const plan = one(
-      `SELECT id FROM schedule WHERE day=? AND user=? AND kind=?
+    check(!(await open(user.id)), 'You are already clocked in.', 409);
+    const plan = await one(
+      `SELECT id FROM schedule WHERE day=? AND "user"=? AND kind=?
       AND NOT EXISTS(SELECT 1 FROM shifts WHERE plan=schedule.id)`,
       day,
       user.id,
       b.kind,
     );
-    const id = run(
-      `INSERT INTO shifts(user,day,kind,plan,name,rate,entered) VALUES(?,?,?,?,?,?,?)`,
-      user.id,
-      day,
-      b.kind,
-      plan?.id ?? null,
-      user.name,
-      user.rate,
-      now,
+    const id = (
+      await run(
+        `INSERT INTO shifts("user",day,kind,plan,name,rate,entered) VALUES(?,?,?,?,?,?,?)`,
+        user.id,
+        day,
+        b.kind,
+        plan?.id ?? null,
+        user.name,
+        user.rate,
+        now,
+      )
     ).lastInsertRowid;
-    const locationEnabled = location.begin(id, 'in', b.shareLocation, user);
-    const settings = routines();
-    for (const task of checklist(templates(store)[b.kind])) {
-      run(
+    const locationEnabled = await location.begin(id, 'in', b.shareLocation, user);
+    const settings = await routines();
+    for (const task of checklist((await templates(store))[b.kind])) {
+      await run(
         'INSERT INTO tasks(shift,title,activity,scheduled,required) VALUES(?,?,?,?,?)',
         id,
         task.title,
@@ -166,7 +176,7 @@ export function care(store, alerts) {
     }
     return { id, locationEnabled };
   }
-  function reorderGroceries({ original, order }) {
+  async function reorderGroceries({ original, order }) {
     check(Array.isArray(original) && Array.isArray(order), 'Invalid grocery order.');
     const ids = new Set(order);
     check(
@@ -177,11 +187,13 @@ export function care(store, alerts) {
         original.every((id) => Number.isSafeInteger(id) && id > 0 && ids.has(id)),
       'Invalid grocery order.',
     );
-    return transaction(() => {
+    return transaction(async () => {
       // Only exchange the existing sort keys. A new item still lands first and
       // a temporarily checked item retains its place if it is unchecked.
-      const slots = all(
-        'SELECT id,coalesce(sort_id,id) AS position FROM groceries WHERE removed IS NULL AND bought IS NULL ORDER BY position DESC',
+      const slots = (
+        await all(
+          'SELECT id,coalesce(sort_id,id) AS position FROM groceries WHERE removed IS NULL AND bought IS NULL ORDER BY position DESC',
+        )
       ).filter((row) => ids.has(row.id));
       check(
         slots.length === original.length && slots.every((row, i) => row.id === original[i]),
@@ -189,12 +201,12 @@ export function care(store, alerts) {
         409,
       );
       for (const [i, id] of order.entries()) {
-        if (slots[i].id !== id) run('UPDATE groceries SET sort_id=? WHERE id=?', slots[i].position, id);
+        if (slots[i].id !== id) await run('UPDATE groceries SET sort_id=? WHERE id=?', slots[i].position, id);
       }
       return { ok: true };
     });
   }
-  function update(path, user, b) {
+  async function update(path, user, b) {
     if (user.admin && (path === 'edit-completed' || path === 'remove-completed'))
       return changeCompletedShift(store, b, path === 'remove-completed');
     if (path === 'grocery-order') return reorderGroceries(b);
@@ -202,23 +214,28 @@ export function care(store, alerts) {
     if (path === 'announcement-frequency' && user.admin) return notices.frequency(b);
     if (path === 'end-announcement' && user.admin) return notices.end(b);
     if (path === 'acknowledge' && !user.admin) return notices.acknowledge(user, b);
-    if (path === 'home' && user.admin) return location.home() || {};
+    if (path === 'home' && user.admin) return (await location.home()) || {};
     if (path === 'set-home' && user.admin) return location.saveHome(b);
     if (path === 'location-details' && user.admin) return location.details(b);
     if (path === 'location' && !user.admin) {
-      const result = location.submit(user.id, b);
-      alerts.checkLocations();
+      const result = await location.submit(user.id, b);
+      await alerts.checkLocations();
       return result;
     }
     if (path === 'routines' && user.admin) {
       const settings = { bath: days(b.bath, true), sheets: days(b.sheets, true) };
-      run("UPDATE settings SET value=? WHERE key='routines'", JSON.stringify(settings));
+      await run("UPDATE settings SET value=? WHERE key='routines'", JSON.stringify(settings));
       return settings;
     }
     if (path === 'routine-seen' && !user.admin) {
       check(
-        run('UPDATE shifts SET routine_seen=1 WHERE id=? AND user=? AND exited IS NULL', b.shift ?? 0, user.id)
-          .changes,
+        (
+          await run(
+            'UPDATE shifts SET routine_seen=1 WHERE id=? AND "user"=? AND exited IS NULL',
+            b.shift ?? 0,
+            user.id,
+          )
+        ).changes,
         'This shift is no longer active.',
         409,
       );
@@ -229,19 +246,29 @@ export function care(store, alerts) {
       // Preserve the event key in the outbox so recurring checks cannot reissue it.
       check(
         Number.isSafeInteger(b.id) &&
-          run('UPDATE messages SET deleted=? WHERE user=? AND id=? AND deleted IS NULL', Date.now(), user.id, b.id)
-            .changes,
+          (
+            await run(
+              'UPDATE messages SET deleted=? WHERE "user"=? AND id=? AND deleted IS NULL',
+              Date.now(),
+              user.id,
+              b.id,
+            )
+          ).changes,
         'Notification unavailable.',
         404,
       );
       return { ok: true };
     }
     if (path === 'seen') {
-      if (!user.admin) run('UPDATE messages SET seen=1 WHERE user=?', user.id);
+      if (!user.admin) await run('UPDATE messages SET seen=1 WHERE "user"=?', user.id);
       else {
-        const item = one('SELECT * FROM messages WHERE user=? AND id=? AND deleted IS NULL', user.id, b.id ?? 0);
+        const item = await one(
+          'SELECT * FROM messages WHERE "user"=? AND id=? AND deleted IS NULL',
+          user.id,
+          b.id ?? 0,
+        );
         check(item, 'Notification unavailable.', 404);
-        run('UPDATE messages SET seen=1 WHERE user=? AND id=?', user.id, item.id);
+        await run('UPDATE messages SET seen=1 WHERE "user"=? AND id=?', user.id, item.id);
         return item;
       }
     } else if (path === 'stock') {
@@ -249,9 +276,9 @@ export function care(store, alerts) {
         supplies.includes(b.item) && ['Stocked', 'Low', 'Out'].includes(b.level),
         'Select a supply and level.',
       );
-      const old = one('SELECT level FROM stock WHERE item=?', b.item);
-      run(
-        'INSERT OR REPLACE INTO stock VALUES(?,?,?,?,?)',
+      const old = await one('SELECT level FROM stock WHERE item=?', b.item);
+      await run(
+        'INSERT INTO stock VALUES(?,?,?,?,?) ON CONFLICT(item) DO UPDATE SET level=excluded.level,note=excluded.note,updated=excluded.updated,"user"=excluded."user"',
         b.item,
         b.level,
         b.note ? field(b.note, 140) : '',
@@ -260,7 +287,7 @@ export function care(store, alerts) {
       );
       if (old?.level !== b.level && b.level !== 'Stocked') {
         if (!user.admin)
-          alerts.alertAdmin(
+          await alerts.alertAdmin(
             'supply',
             user.name +
               ' reported ' +
@@ -274,22 +301,23 @@ export function care(store, alerts) {
     } else if (path === 'feedback' && !user.admin) {
       const message = field(b.message, 2000);
       check(['urgent', 'supply', 'normal'].includes(b.category), 'Choose a feedback category.');
-      const admin = one('SELECT id FROM users WHERE admin=1');
+      const admin = await one('SELECT id FROM users WHERE admin=1');
       if (b.category === 'normal') {
-        run(
-          'INSERT INTO messages(user,body,created) VALUES(?,?,?)',
+        await run(
+          'INSERT INTO messages("user",body,created) VALUES(?,?,?)',
           admin.id,
           'Feedback from ' + user.name + ' — ' + message,
           Date.now(),
         );
       } else {
         const label = b.category === 'urgent' ? 'Urgent feedback' : 'Supply request';
-        alerts.alertAdmin(b.category, label + ' from ' + user.name + ' — ' + message);
+        await alerts.alertAdmin(b.category, label + ' from ' + user.name + ' — ' + message);
       }
     } else if (path === 'remove-grocery' && user.admin) {
       // Keep the original ID and sort position reserved, even on older devices with a stale list.
       check(
-        run('UPDATE groceries SET removed=? WHERE id=? AND removed IS NULL', Date.now(), b.id ?? 0).changes,
+        (await run('UPDATE groceries SET removed=? WHERE id=? AND removed IS NULL', Date.now(), b.id ?? 0))
+          .changes,
         'This item was already removed.',
         404,
       );
@@ -298,20 +326,28 @@ export function care(store, alerts) {
         check(typeof b.bought === 'boolean', 'Check the item status.');
         const bought = b.bought ? Date.now() : null;
         check(
-          run(
-            `UPDATE groceries SET bought=CASE WHEN ? IS NULL THEN NULL ELSE coalesce(bought,?) END,
-            verified=coalesce(bought,?,verified),user=?
+          (
+            await run(
+              `UPDATE groceries SET bought=CASE WHEN CAST(? AS BIGINT) IS NULL THEN NULL ELSE coalesce(bought,?) END,
+            verified=coalesce(bought,?,verified),"user"=?
             WHERE id=? AND removed IS NULL`,
-            bought,
-            bought,
-            bought,
-            user.id,
-            b.id,
+              bought,
+              bought,
+              bought,
+              user.id,
+              b.id,
+            )
           ).changes,
           'This item was already removed.',
           404,
         );
-      } else run('INSERT INTO groceries(title,added,user) VALUES(?,?,?)', field(b.title, 80), Date.now(), user.id);
+      } else
+        await run(
+          'INSERT INTO groceries(title,added,"user") VALUES(?,?,?)',
+          field(b.title, 80),
+          Date.now(),
+          user.id,
+        );
     } else if (user.admin && path === 'plan') return plan(b);
     else if (user.admin && path === 'template') {
       kind(b.kind);
@@ -319,26 +355,32 @@ export function care(store, alerts) {
         Array.isArray(b.items) && b.items.length >= 1 && b.items.length <= 40,
         'Enter 1 to 40 tasks, one per line.',
       );
-      run('UPDATE templates SET items=? WHERE kind=?', JSON.stringify(b.items.map((t) => field(t, 120))), b.kind);
+      await run(
+        'UPDATE templates SET items=? WHERE kind=?',
+        JSON.stringify(b.items.map((t) => field(t, 120))),
+        b.kind,
+      );
     } else if (path === 'clock-in' && !user.admin) {
-      ensureSchedule(store, phoenix(Date.now()).day);
-      alerts.missed();
-      const result = transaction(() => clockIn(user, b));
-      alerts.checkLocations();
+      await ensureSchedule(store, phoenix(Date.now()).day);
+      await alerts.missed();
+      const result = await transaction(async () => clockIn(user, b));
+      await alerts.checkLocations();
       return result;
     } else if (['task', 'clock-out'].includes(path) && (!user.admin || path === 'clock-out')) {
-      const shift = one('SELECT * FROM shifts WHERE id=? AND exited IS NULL', b.shift ?? 0);
+      const shift = await one('SELECT * FROM shifts WHERE id=? AND exited IS NULL', b.shift ?? 0);
       check(shift && (user.admin || shift.user === user.id), 'This shift is not active for you.', 409);
       if (path === 'task') {
         check(typeof b.done === 'boolean', 'Check the task status.');
         check(
-          run(
-            `UPDATE tasks SET done=CASE WHEN ? THEN coalesce(done,?) ELSE NULL END
+          (
+            await run(
+              `UPDATE tasks SET done=CASE WHEN ?=1 THEN coalesce(done,?) ELSE NULL END
           WHERE shift=? AND id=?`,
-            Number(b.done),
-            Date.now(),
-            shift.id,
-            b.id ?? 0,
+              Number(b.done),
+              Date.now(),
+              shift.id,
+              b.id ?? 0,
+            )
           ).changes,
           'Task not found.',
           404,
@@ -347,28 +389,40 @@ export function care(store, alerts) {
         const exited = Date.now();
         const notes = b.notes ? field(b.notes, 3000) : '';
         if (b.urgent) check(notes, 'Enter a note for the urgent alert.');
-        const locationEnabled = transaction(() => {
-          run('UPDATE shifts SET notes=?,exited=? WHERE id=?', notes, exited, shift.id);
+        const locationEnabled = await transaction(async () => {
+          await run('UPDATE shifts SET notes=?,exited=? WHERE id=?', notes, exited, shift.id);
           return location.begin(shift.id, 'out', b.shareLocation, user);
         });
-        alerts.checkLocations();
+        await alerts.checkLocations();
         if (b.urgent && !user.admin)
-          alerts.alertAdmin('urgent', 'Urgent shift note from ' + user.name + ' — ' + notes, 'shift-' + shift.id);
+          await alerts.alertAdmin(
+            'urgent',
+            'Urgent shift note from ' + user.name + ' — ' + notes,
+            'shift-' + shift.id,
+          );
         return { entered: shift.entered, exited, kind: shift.kind, locationEnabled };
       }
     } else check(false, 'Action unavailable.', 403);
     return { ok: true };
   }
-  function report(start, end) {
+  async function report(start, end) {
     date(start);
     date(end);
     check(start <= end, 'Choose an end date on or after the start date.');
-    return all(
-      `SELECT s.*,u.phone FROM shifts s JOIN users u ON u.id=s.user
+    return Promise.all(
+      (
+        await all(
+          `SELECT s.*,u.phone FROM shifts s JOIN users u ON u.id=s."user"
       WHERE s.day BETWEEN ? AND ? AND s.exited IS NOT NULL AND s.removed IS NULL ORDER BY s.entered`,
-      start,
-      end,
-    ).map((s) => ({ ...s, tasks: shiftTasks(s), hours: Math.floor((s.exited - s.entered + 1799999) / 3600000) }));
+          start,
+          end,
+        )
+      ).map(async (s) => ({
+        ...s,
+        tasks: await shiftTasks(s),
+        hours: Math.floor((s.exited - s.entered + 1799999) / 3600000),
+      })),
+    );
   }
   return { state, update, report };
 }

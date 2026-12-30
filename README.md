@@ -2,7 +2,7 @@
 
 [Caregiver check-in](https://ruckuslabs.co/caretaker/) · [Admin sign-in](https://ruckuslabs.co/caretaker/admin.html)
 
-Caretaker runs one household on Arizona time. The web interface is a progressive web app. A Node service stores records in SQLite and handles authentication, timestamps, scheduling, Web Push and delayed email notifications.
+Caretaker runs one household on Arizona time. The web interface is a progressive web app. GitHub Pages serves the interface at `/caretaker/`. A Supabase Edge Function handles sign-in and records activity in private PostgreSQL tables. Supabase Cron drives reminders. GitHub Actions and Resend deliver eligible emails. No personal computer needs to stay online.
 
 ## Using the app
 
@@ -64,7 +64,7 @@ Open the bell on a personal device to enable Web Push. A short explanation appea
 
 The admin receives an in-app alert and optional Web Push for urgent feedback, urgent shift notes, explicit supply requests, stock changing to Low or Out, and a scheduled shift without a check-in after 30 minutes. Each caregiver clock-in and clock-out also triggers an admin alert if the device is outside the configured radius or no usable location is received. The app distinguishes skipped sharing, denied permission, failed readings and timeouts. A reading that overlaps the boundary stays uncertain. If the device disconnects before sending a reading, the server waits one minute, then alerts on its next check. Admin-assisted clock-outs are exempt. These checks apply to new clock events only.
 
-Open the individual alert to mark it read. Viewing the notification list leaves other alerts unread. After 15 minutes unread, the service queues a generic email to the admin. A missed shift therefore becomes eligible for email 45 minutes after its planned start. The worker checks every 30 seconds and rechecks unread status before releasing email to the delivery job. The message details stay inside the app.
+Open the individual alert to mark it read. Viewing the notification list leaves other alerts unread. After 15 minutes unread, the service queues a generic email to the admin. A missed shift therefore becomes eligible for email 45 minutes after its planned start. Supabase checks for shift and location alerts every 30 seconds. GitHub Actions is scheduled to request eligible email every five minutes. The server rechecks unread status before releasing a notice. Delivery can take longer when a scheduled run is delayed. The message details stay inside the app.
 
 Admins can delete an individual alert from the bell menu or its detail view. Confirming removes it from the inbox across devices and cancels email still waiting in the queue. Email already released for delivery cannot be recalled. The database keeps the original record and event key so the same alert cannot recur. Shift and supply records are unaffected.
 
@@ -82,17 +82,40 @@ npm test
 npm start
 ```
 
-Open http://localhost:4781/admin.html for local setup. A fresh local database accepts the first admin registration from the loopback app. Tests use in-memory or temporary SQLite databases and simulated push and email transports. See [AGENTS.md](AGENTS.md) for the code map, data handling rules and release checks.
+Open http://localhost:4781/admin.html for local setup. A fresh local database accepts the first admin registration from the loopback app. Tests use synthetic records in temporary SQLite databases and an embedded PostgreSQL instance. Push and email are simulated. Local SQLite data is separate from the hosted household. See [AGENTS.md](AGENTS.md) for the code map, data handling rules and release checks.
 
-## Deployment
+## Production
 
-The static UI lives at /caretaker/ on the Ruckus Labs site. The root HTML files in this repository redirect old bookmarks. Files under legacy/ and supabase/ describe the retired prototype. Its Supabase data and weekly job are separate from the current app.
+The [Caretaker project](https://supabase.com/dashboard/project/xeyxscyamgcpyyvcddlg) runs in `us-east-1`. The two GitHub repositories serve different purposes. This one holds the application and email workflow. [RuckusLabs/ruckuslabs.co](https://github.com/RuckusLabs/ruckuslabs.co) publishes the generated site. The HTML at this repository's root redirects old bookmarks. The prototype in `legacy/` and the old weekly email job are retired.
 
-- Run server/index.js as a single persistent process. Set PUBLIC_URL to the HTTPS origin of its reverse proxy and WEB_ORIGIN to the static site's origin. Keep the process bound to 127.0.0.1 behind the local TLS proxy. Only set TRUST_PROXY=1 when that proxy controls the final forwarded client IP.
-- DATA_DIR must point to a private writable directory outside the published assets. Set SETUP_KEY_FILE to a protected file containing a random bootstrap secret. Remote first-admin registration requires this key. For local provisioning, run scripts/create-admin.mjs with DATA_DIR set, supplying the email and phone via standard input. It creates an owner-only password file once. Transfer it to a password manager and store the secret securely.
-- Run `PUBLIC_URL=https://api.example.org node scripts/build-site.mjs dist` and publish the contents of dist/ at /caretaker/. Only the allowlisted assets are copied. The site requests no indexing and includes a 1200 × 630 link preview. It relies on authentication for private data.
-- Set PUSH_CONTACT to a valid contact URL or mailto URI. The database stores VAPID keys. Keep them stable when migrating hosts.
-- For alerts, set MAIL_KEY_FILE to a separate random secret file. Set matching GitHub Actions secrets CARETAKER_MAIL_KEY, CARETAKER_MAIL_URL (the HTTPS origin plus /api/mail), RESEND_API_KEY and FROM_EMAIL. The service uses an authenticated GitHub CLI to dispatch caretaker-alerts.yml. A manual run defaults to verification only. The verification job has no Resend credentials. Automatic delivery retries with a stable provider idempotency key.
-- For a consistent backup use SQLite's online backup command on caretaker.sqlite. Protect backups like the live database. Never publish private settings, passwords, SQLite files or their WAL files.
+### Data and access
 
-The production Mac runs a separate installation under its user's Library/Application Support/Caretaker/app via the local.ruckuslabs.caretaker launch agent. Keep the Mac awake, signed in and connected to the internet. Source changes require updating that installation and restarting the service. GitHub Pages deploys the UI from the ruckuslabs.co repository.
+- The production API is `https://xeyxscyamgcpyyvcddlg.supabase.co/functions/v1/caretaker/api/`. Only the Edge Function connects to the private `caretaker` schema. Row-level security is enabled and browser roles have no direct access. Keep the schema outside the exposed Data API schemas.
+- The function validates Caretaker's device-bound sessions. The platform JWT check is off because caregiver PINs and admin passwords use Caretaker's session format. The function checks the site origin and enforces permissions for each action. No service keys belong in the browser. Public admin registration is disabled.
+- The deployed database already contains the household, checklist templates, notification keys and migration history. Preserve the VAPID keys and subscription records when restoring backups. Before a database change, take a private PostgreSQL backup and verify it. Never commit a live dump, credentials or personal details.
+- The schema and worker migrations live in `supabase/migrations/`. Check migration history before applying new migrations. Never rerun the initial installation against an existing household. A blank database needs private provisioning of the admin, templates and settings before it serves traffic.
+
+### Release changes
+
+Use the Supabase CLI signed into an account with access to the project. Verify the target, then deploy backend changes before publishing the UI. The commands below use Supabase CLI v3 and a sibling website checkout.
+
+```sh
+npm ci
+npm test
+git diff --check
+PROJECT_REF=xeyxscyamgcpyyvcddlg
+supabase migration list --remote="$PROJECT_REF"
+supabase functions deploy caretaker --remote="$PROJECT_REF" --use-api --no-verify-jwt
+PUBLIC_URL="https://$PROJECT_REF.supabase.co/functions/v1/caretaker" FUNCTION_REGION=us-east-1 \
+  node scripts/build-site.mjs ../ruckuslabs.co/caretaker
+git -C ../ruckuslabs.co diff --stat -- caretaker
+```
+
+Publish the reviewed changes in both repositories. The builder copies the public asset allowlist, versions module URLs and generates a content security policy for the API origin. Check both sign-in links after the Pages deployment. A fresh signed-out state should report setup closed. Caretaker requests no indexing and includes a 1200 × 630 link preview.
+
+### Alerts and monitoring
+
+- Supabase Cron runs `caretaker-alerts` every 30 seconds through `pg_net`. Only the private job secret in Vault can authorize `/api/tick`. Check both Cron run results and HTTP status codes in `net._http_response`. A successful enqueue alone does not confirm delivery.
+- The [alert workflow](https://github.com/RuckusLabs/caretaker/actions/workflows/caretaker-alerts.yml) polls `/api/mail`. Set the same random `CARETAKER_MAIL_KEY` in Edge Function secrets and GitHub Actions. Set the GitHub secret `CARETAKER_MAIL_URL` to the full HTTPS function URL ending in `/api/mail?forceFunctionRegion=us-east-1`. Keep `RESEND_API_KEY` and `FROM_EMAIL` in GitHub Actions. The job receives only the destination, category and event ID.
+- Use `gh workflow run caretaker-alerts.yml --repo RuckusLabs/caretaker -f verify_only=true` to test connectivity without reading pending notices or sending email. Verify that the delivery job was skipped.
+- Monitor the workflow on GitHub. [Scheduled runs can be delayed and public repositories can have schedules disabled after 60 days of inactivity](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule). Re-enable the alert workflow if necessary.
