@@ -74,7 +74,9 @@ test('PostgreSQL runs private sign-in, schedules, task records, alerts, grocery 
   await a('announcement-frequency', { id: notice.id, persistent: false });
   await c('grocery', { title: 'Bread' });
   await c('grocery', { title: 'Tea' });
+  assert.ok((await a('grocery', { title: ' TEA ' })).alreadyNeeded);
   const items = (await a('state')).groceries.map((i) => i.id);
+  assert.equal(items.length, 2);
   await c('grocery-order', { order: items.toReversed(), original: items });
   await a('remove-grocery', { id: items[0] });
   await c('grocery', { id: items[1], bought: true });

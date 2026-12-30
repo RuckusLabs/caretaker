@@ -544,6 +544,32 @@ test('Only the admin can delete their own notifications and deletion cancels onl
   );
 });
 
+test('Adding an item already needed is a no-op for both roles, including simultaneous adds and translated labels', async (t) => {
+  const { client, store } = await setup(t);
+  const a = client(),
+    c = client();
+  await a('admin-login', admin);
+  await c('login', { ...first, ...(await a('person', person)) });
+  const results = await Promise.all([
+    a('grocery', { title: 'Paper towels' }),
+    c('grocery', { title: '  PAPER   towels ' }),
+  ]);
+  assert.equal(results.filter((r) => r.alreadyNeeded).length, 1);
+  const rows = () => store.all('SELECT * FROM groceries ORDER BY id');
+  const before = rows();
+  assert.equal(before.length, 1);
+  assert.equal(before[0].verified, null);
+  const id = before[0].id;
+  assert.ok((await a('grocery', { title: 'Paper Towels' })).alreadyNeeded);
+  assert.ok((await c('grocery', { title: 'Toallas de papel', translatedId: id })).alreadyNeeded);
+  assert.deepEqual(rows(), before);
+  await c('grocery', { id, bought: true });
+  assert.ok((await c('grocery', { title: 'Toallas de papel', translatedId: id })).restored);
+  await a('remove-grocery', { id });
+  await c('grocery', { title: 'Toallas de papel', translatedId: id }, 404);
+  assert.equal((await a('state')).groceries.length, 0);
+});
+
 test('Adding a past purchase reuses the same row and keeps its name, date and saved position', async (t) => {
   const { client, store } = await setup(t);
   const a = client(),
@@ -603,7 +629,7 @@ test('Shared grocery order preserves purchases, additions and other people’s e
   await a('admin-login', admin);
   await c('login', { ...first, ...(await a('person', person)) });
   const ids = async (who) => (await who('state')).groceries.map((i) => i.id);
-  for (const title of ['Carrots', 'Cereal', 'Carrots', 'Bananas']) await c('grocery', { title });
+  for (const title of ['Carrots', 'Cereal', 'Baby carrots', 'Bananas']) await c('grocery', { title });
   const original = await ids(a);
   assert.deepEqual(original, [4, 3, 2, 1]);
   const order = [2, 4, 1, 3];
@@ -767,7 +793,7 @@ test('Grocery verification survives unchecking. Only admins can remove an item f
     c = client();
   await a('admin-login', admin);
   await c('login', { ...first, ...(await a('person', person)) });
-  for (const title of ['Rice', 'Soap', 'Rice']) await c('grocery', { title });
+  for (const title of ['Brown rice', 'Soap', 'Rice']) await c('grocery', { title });
   const list = async (who) => (await who('state')).groceries;
   const [item] = await list(a);
   const { id } = item;

@@ -1,5 +1,5 @@
 import { check, field } from './auth.js';
-import { priorPurchase } from '../public/grocery-match.js';
+import { findGrocery } from '../public/grocery-match.js';
 import { checklist, instant, laundryLabels, optional, phoenix, supplies, templates, windows } from './domain.js';
 
 import { announcements } from './announcements.js';
@@ -199,12 +199,18 @@ export function care(store, alerts) {
     check(result.changes, 'This item was already removed.', 404);
     return { ok: true };
   }
-  async function addGrocery(user, title) {
+  async function addGrocery(user, title, translatedId) {
     return transaction(async () => {
       // Check the current household list inside the write transaction. Another
       // device may have bought or restored the item since this form was opened.
-      const items = await all('SELECT id,title,bought,verified FROM groceries WHERE removed IS NULL');
-      const existing = priorPurchase(items, title);
+      const items = await all('SELECT id,title,bought FROM groceries WHERE removed IS NULL');
+      let existing = findGrocery(items, title);
+      if (!existing && translatedId != null) {
+        // A translated label is only a hint. Recheck its saved name against the current list.
+        const original = items.find((item) => item.id === translatedId);
+        check(original, 'This item was already removed.', 404);
+        existing = findGrocery(items, original.title);
+      }
       if (existing) {
         if (existing.bought == null) return { ok: true, alreadyNeeded: true };
         await setGroceryBought(user, existing.id, false);
@@ -361,7 +367,7 @@ export function care(store, alerts) {
       );
     } else if (path === 'grocery') {
       if (b.id) return setGroceryBought(user, b.id, b.bought);
-      return addGrocery(user, field(b.title, 80));
+      return addGrocery(user, field(b.title, 80), b.translatedId);
     } else if (user.admin && path === 'plan') return plan(b);
     else if (user.admin && path === 'template') {
       kind(b.kind);

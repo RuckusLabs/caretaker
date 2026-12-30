@@ -15,7 +15,7 @@ import {
   content,
 } from './common.js';
 import { spanish, tr } from './language.js';
-import { groceryKey, priorPurchase } from './grocery-match.js';
+import { groceryKey, findGrocery } from './grocery-match.js';
 
 const needed = () => ui.data.groceries.filter((item) => !item.bought);
 
@@ -67,7 +67,7 @@ export function groceries() {
 
 // In Spanish the person may type the displayed translation. Prefer the saved
 // name, and only use a translated match when it identifies one distinct item.
-function translatedPurchase(title) {
+function translatedItem(title) {
   if (!spanish()) return null;
   const items = ui.data.groceries;
   const key = groceryKey(title);
@@ -78,7 +78,7 @@ function translatedPurchase(title) {
   }
   const aliases = items.filter((item) => ids.has(item.id));
   if (new Set(aliases.map((item) => groceryKey(item.title))).size !== 1) return null;
-  return priorPurchase(items, aliases[0].title);
+  return findGrocery(items, aliases[0].title);
 }
 
 async function changeGrocery(path, data, message) {
@@ -98,14 +98,10 @@ async function changeGrocery(path, data, message) {
 
 Object.assign(ui.forms, {
   async grocery(b) {
-    const match = translatedPurchase(b.title);
+    const match = translatedItem(b.title);
     const restored = tr('Back on the shopping list', 'De nuevo en la lista de compras');
     const listed = tr('Already on the shopping list', 'Ya está en la lista de compras');
-    if (match) {
-      await ui.save('grocery', { id: match.id, bought: false }, match.bought ? restored : listed);
-      return;
-    }
-    const result = await ui.save('grocery', b);
+    const result = await ui.save('grocery', { title: b.title, translatedId: match?.id });
     toast(
       result.restored ? restored : result.alreadyNeeded ? listed : tr('Added to groceries', 'Artículo agregado'),
     );
