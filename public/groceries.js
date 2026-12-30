@@ -41,7 +41,9 @@ export function groceries() {
     title,
     list,
     message,
+    hint = '',
   ) => `<section class="grocery-group"><h3>${title} <span>${list.length}</span></h3>
+    ${list.length && hint ? `<small>${hint}</small>` : ''}
     ${list.map(groceryRow).join('') || empty(message)}</section>`;
   const reorder =
     items.length > 1
@@ -51,8 +53,15 @@ export function groceries() {
     <form data-form="grocery" class="row grocery-add"><input placeholder="${tr('Add an item', 'Nuevo artículo')}" name="title" aria-label="${tr('Grocery item', 'Artículo')}" maxlength="80" required>
       <button type="submit" class="primary">${icon('plus')} ${tr('Add', 'Agregar')}</button></form>
     ${group(tr('To buy', 'Por comprar'), items, tr('Nothing to buy.', 'No hay compras pendientes.'))}
-    ${group(tr('Purchased', 'Comprado'), purchased, tr('No purchases in the last seven days.', 'No hay compras en los últimos siete días.'))}
-    ${purchased.length ? `<small>${tr('Purchases stay here for seven days. Uncheck to add an item back to the list.', 'Las compras se muestran por siete días. Desmarca un artículo para volver a ponerlo en la lista.')}</small>` : ''}</section>`;
+    ${group(
+      tr('Purchased', 'Comprado'),
+      purchased,
+      tr('No purchases yet.', 'Aún no hay compras.'),
+      tr(
+        'Uncheck an item when you need it again. Items stay here until an admin deletes them.',
+        'Desmarca un artículo cuando lo necesites de nuevo. Los artículos se quedan aquí hasta que el administrador los elimine.',
+      ),
+    )}</section>`;
 }
 
 async function changeGrocery(path, data, message) {

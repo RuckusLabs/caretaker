@@ -572,6 +572,8 @@ test('Shared grocery order preserves purchases, additions and other people’s e
   assert.deepEqual(await ids(a), [5, 4, 2, 1, 3]);
   const before = await ids(c);
   await a('grocery', { id: 2, bought: true });
+  const oldPurchase = Date.now() - 90 * 86400000;
+  store.run('UPDATE groceries SET bought=?, verified=? WHERE id=2', oldPurchase, oldPurchase);
   await c('grocery-order', { original: before, order: before.toReversed() }, 409);
   assert.deepEqual(await ids(a), [5, 4, 1, 3, 2]);
   const purchased = fields()[1];
@@ -580,6 +582,7 @@ test('Shared grocery order preserves purchases, additions and other people’s e
   assert.deepEqual(fields()[1], purchased);
   await c('grocery', { id: 2, bought: false });
   assert.deepEqual(await ids(a), [3, 1, 2, 4, 5]);
+  assert.equal((await a('state')).groceries[2].verified, oldPurchase);
   assert.equal(store.one('SELECT count(DISTINCT coalesce(sort_id,id)) n FROM groceries').n, 5);
 });
 

@@ -78,6 +78,26 @@ test('PostgreSQL runs private sign-in, schedules, task records, alerts, grocery 
   await c('grocery-order', { order: items.toReversed(), original: items });
   await a('remove-grocery', { id: items[0] });
   await c('grocery', { id: items[1], bought: true });
+  const oldPurchase = Date.now() - 365 * 86400000;
+  await store.run('UPDATE groceries SET bought=?, verified=? WHERE id=?', oldPurchase, oldPurchase, items[1]);
+  for (const read of [a, c]) {
+    const { groceries } = await read('state');
+    assert.deepEqual(
+      groceries.map((item) => item.id),
+      [items[1]],
+    );
+    assert.equal(groceries[0].bought, oldPurchase);
+  }
+  await c('grocery', { id: items[1], bought: false });
+  const restored = (await a('state')).groceries[0];
+  assert.equal(restored.bought, null);
+  assert.equal(restored.verified, oldPurchase);
+  await a('grocery', { id: restored.id, bought: true });
+  const repurchased = (await c('state')).groceries[0];
+  assert.ok(repurchased.bought > oldPurchase);
+  assert.equal(repurchased.verified, repurchased.bought);
+  await a('remove-grocery', { id: restored.id });
+  assert.equal((await c('state')).groceries.length, 0);
   await c('stock', { item: 'Gloves', level: 'Low' });
   await c('stock', { item: 'Gloves', level: 'Stocked' });
   await a('set-home', { latitude: 33, longitude: -111, radius: 26400 });

@@ -79,9 +79,8 @@ export function care(store, alerts) {
       ),
       stock: await all('SELECT item,level,note,updated,name FROM stock JOIN users ON users.id=stock."user"'),
       groceries: await all(
-        `SELECT id,title,added,bought,verified FROM groceries WHERE removed IS NULL AND (bought IS NULL OR bought>?)
+        `SELECT id,title,added,bought,verified FROM groceries WHERE removed IS NULL
         ORDER BY bought IS NOT NULL, CASE WHEN bought IS NULL THEN coalesce(sort_id,id) ELSE id END DESC`,
-        now - 7 * 86400000,
       ),
     };
     if (!user.admin) {
