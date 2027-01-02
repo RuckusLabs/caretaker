@@ -18,6 +18,22 @@ test('PostgreSQL runs private sign-in, schedules, task records, alerts, grocery 
   await db.exec(
     'CREATE ROLE anon;CREATE ROLE authenticated;' + schema + 'SET search_path = caretaker,pg_catalog;',
   );
+  await db.exec(
+    readFileSync(
+      new URL('../supabase/migrations/20270102163000_handoffs_and_payments.sql', import.meta.url),
+      'utf8',
+    ),
+  );
+  for (const relation of ['handoffs', 'shift_payments']) {
+    const { rls, allowed } = await db
+      .query(
+        "SELECT relrowsecurity AS rls, has_table_privilege('authenticated', oid, 'SELECT') OR has_table_privilege('anon', oid, 'INSERT') AS allowed FROM pg_class WHERE oid=$1::regclass",
+        ['caretaker.' + relation],
+      )
+      .then((result) => result.rows[0]);
+    assert.equal(rls, true);
+    assert.equal(allowed, false);
+  }
   const store = postgresStore(async (sql, args) => {
     const r = await db.query(sql, args);
     return Object.assign(r.rows, { count: r.affectedRows });
@@ -116,7 +132,8 @@ test('PostgreSQL runs private sign-in, schedules, task records, alerts, grocery 
   });
   const active = (await c('state')).active;
   await c('task', { id: active.tasks.find((t) => t.activity === 'bath').id, shift: id, done: true });
-  await c('clock-out', { shift: id, notes: 'All done' });
+  await c('clock-out', { shift: id, notes: 'All done', handoff: 'Check the supplies', important: true });
+  assert.equal((await a('state')).handoff.body, 'Check the supplies');
   await notifications.tick();
   const done = (await a('state')).shifts[0];
   assert.equal(done.locations.in, 'inside');
@@ -132,6 +149,15 @@ test('PostgreSQL runs private sign-in, schedules, task records, alerts, grocery 
   });
   const report = () => a('report', null, { start: day, end: day });
   assert.equal((await report())[0].notes, 'Corrected');
+  await store.run('UPDATE shifts SET entered=exited-3600000 WHERE id=?', id);
+  await a('record-payment', { user, paidOn: day, method: 'Check', entries: [{ id, amount: 2200, revision: 1 }] });
+  const paid = (await report())[0];
+  assert.equal(paid.paid, 2200);
+  assert.equal((await a('state')).dashboard.pay.count, 0);
+  await a('undo-payment', { shift: id, receipt: paid.receipt });
+  assert.equal((await a('state')).dashboard.pay.amount, 2200);
+  await c('stock', { item: 'Gloves', level: 'Low' });
+  assert.ok((await a('state')).groceries.some((item) => item.title === 'Gloves' && !item.bought));
   await a('remove-completed', { id, revision: 1 });
   assert.deepEqual(Array.from(await report()), []);
   assert.equal((await c('state')).latest.bath, null);

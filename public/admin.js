@@ -28,6 +28,7 @@ import {
   timeFields,
   addDay,
 } from './common.js';
+import { dashboard, attention } from './dashboard.js';
 
 const options = (people, selected) =>
   people
@@ -106,6 +107,13 @@ const dateValue = (ms) => arizona(ms).slice(0, 10);
 const timeValue = (ms) => arizona(ms).slice(11, 16);
 const stampLabel = (ms) => format(ms, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 function completedActions(s) {
+  if (s.paid_on)
+    return `<div class="row between completed-actions"><small>Paid · ${shortDay(s.paid_on)}</small>
+    ${
+      ui.tab === 'report'
+        ? `<button class="text" data-action="undoPayment" data-id="${s.id}">Undo paid status</button>`
+        : `<button class="text" data-action="payDay" data-value="${s.day}">View payment ${icon('arrow-up-right')}</button>`
+    }</div>`;
   return `<div class="row between completed-actions">
     <button class="text" data-action="editCompleted" data-id="${s.id}">${icon('pencil')} Edit shift</button>
     <button class="text red" data-action="removeCompleted" data-id="${s.id}">${icon('trash')} Remove shift</button>
@@ -145,6 +153,10 @@ export function refreshShiftLabels() {
     el.textContent = label;
   }
 }
+export function refreshAttention() {
+  const panel = $('#attention');
+  if (panel) panel.outerHTML = attention(ui.data, shiftStatus);
+}
 function daily(e, full = false) {
   const s = e.record;
   const items = s
@@ -167,9 +179,7 @@ function daily(e, full = false) {
   const name = esc(s?.name || e.name);
   const timeRange = e.id ? range(e).replaceAll(':00', '') : 'Unscheduled';
   const count = s ? `${done.length} of ${checklist.length} done` : `${checklist.length} tasks`;
-  const notes = s?.notes
-    ? `<div class="shift-note"><b>Shift notes</b><p class="note">${esc(s.notes)}</p></div>`
-    : '';
+  const notes = shiftNotes(s);
   const details =
     taskSection(s ? (s.exited ? 'Unfinished' : 'To do') : 'Planned', todo, s ? 'remaining' : '') +
     taskSection(
@@ -200,7 +210,7 @@ function daily(e, full = false) {
     ${s?.exited ? `<small class="worked">Time worked · ${duration(s.exited - s.entered)}${s.revision ? ' · Edited by admin' : ''}</small>` : ''}
     <div class="row between task-meter"><b>${s ? 'Checklist' : 'Planned checklist'}</b><span>${count}</span></div>
     ${s ? `<progress aria-label="Checklist progress" value="${done.length}" max="${checklist.length}"></progress>` : ''}
-    ${full ? notes + details : `<details class="shift-details"><summary>${icon('list-checks')} Tasks${s?.notes ? ' & notes' : ''}</summary><div class="detail-body">${notes}${details}</div></details>`}
+    ${full ? notes + details : `<details class="shift-details"><summary>${icon('list-checks')} Tasks${notes ? ' & notes' : ''}</summary><div class="detail-body">${notes}${details}</div></details>`}
     ${actions}
   </article>`;
 }
@@ -358,8 +368,18 @@ function lists() {
       .join('')}</div>`
   );
 }
-let dates;
+function shiftNotes(s) {
+  const note = (title, text) =>
+    text ? `<div class="shift-note"><b>${title}</b><p class="note">${esc(text)}</p></div>` : '';
+  return (
+    note(s?.important ? 'Important handoff' : 'Shift handoff', s?.handoff) +
+    note('Private note to admin', s?.notes)
+  );
+}
+let dates,
+  payFilter = 'all';
 export function reportWeek(start) {
+  payFilter = 'all';
   dates = { start, end: addDay(start, 6) };
   ui.tab = 'report';
 }
@@ -369,6 +389,7 @@ function completedShift(id) {
   return shifts.find((s) => s.id === Number(id) && s.exited);
 }
 function week(previous = false) {
+  payFilter = 'all';
   const day = ui.data.day;
   const start = addDay(day, -((new Date(day).getUTCDay() + 6) % 7) - (previous ? 7 : 0));
   dates = { start, end: previous ? addDay(start, 6) : day };
@@ -392,43 +413,134 @@ function report() {
     </div></section>`
   );
 }
+const sum = (rows, fn) => rows.reduce((total, s) => total + fn(s), 0);
+const cost = (s) => s.rate * s.hours;
+const unpaid = (s) => !s.paid_on && cost(s) > 0;
+const paidDate = (day) => dayLabel(day, { dateStyle: 'medium' });
+function personBalance(rows) {
+  const due = sum(rows.filter(unpaid), cost);
+  const person = rows.at(-1);
+  return `<div class="person-balance">
+    <div><strong>${esc(person.name)}</strong><small>${sum(rows, (s) => s.hours)} hr · ${money(sum(rows, cost))} total</small></div>
+    <div><b>${due ? money(due) + ' due' : sum(rows, cost) > 0 ? 'Paid in full' : 'Nothing due'}</b><small>${money(sum(rows, (s) => s.paid || 0))} recorded paid</small></div>
+    ${due ? `<button class="secondary" data-action="recordPayment" data-id="${person.user}">${icon('check')} Record payment</button>` : '<span></span>'}
+    </div>`;
+}
+function paymentDetails() {
+  const rows = reportShifts.filter((s) => payFilter === 'all' || (payFilter === 'paid' ? s.paid_on : unpaid(s)));
+  return `<div class="row between pay-filter"><h3>Completed shifts</h3>
+    <div class="view-switch" role="group" aria-label="Payment status">
+      ${['all', 'unpaid', 'paid'].map((f) => `<button data-action="payFilter" data-value="${f}" aria-pressed="${payFilter === f}">${cap(f)}</button>`).join('')}
+    </div></div>
+    ${
+      rows
+        .map(
+          (s) => `<details class="report-shift">
+      <summary>${kindIcon(s.kind)}<span>${esc(s.name)} · ${shortDay(s.day)}
+      <small>${time(s.entered)} – ${dateValue(s.exited) === s.day ? time(s.exited) : stampLabel(s.exited)}</small>
+      <small class="${s.paid_on ? 'paid-mark' : ''}">${s.paid_on ? `Paid ${paidDate(s.paid_on)} · ${esc(s.method)}` : unpaid(s) ? 'No payment recorded' : 'Nothing due'}</small></span>
+      <b>${money(cost(s))}</b></summary>
+      <div class="detail-body"><small>${duration(s.exited - s.entered)} worked · ${money(s.rate)}/hr${s.revision ? ' · Edited by admin' : ''}</small>
+      ${completedActions(s)}${taskList(s.tasks)}${shiftNotes(s)}</div></details>`,
+        )
+        .join('') || empty('No ' + payFilter + ' shifts for this period.')
+    }`;
+}
+let reportRequest = 0;
 export async function loadReport() {
   const results = $('#results');
+  const request = ++reportRequest;
   try {
     const shifts = await api('report?' + new URLSearchParams(dates));
-    if (!results.isConnected) return;
+    if (!results.isConnected || request !== reportRequest) return;
     reportShifts = shifts;
     if (!shifts.length) {
       results.innerHTML = empty('No completed shifts for this period.');
       return;
     }
     const byUser = Object.groupBy(shifts, (s) => s.user);
-    const sum = (rows, fn) => rows.reduce((total, s) => total + fn(s), 0);
-    const pay = (rows) => money(sum(rows, (s) => s.rate * s.hours));
-    results.innerHTML = `<div class="report-row"><b>Caregiver</b><b>Hours</b><b>Amount</b></div>
-      ${Object.values(byUser)
-        .map(
-          (rows) => `<div class="report-row"><strong>${esc(rows.at(-1).name)}</strong>
-        <span>${sum(rows, (s) => s.hours)}</span><span>${pay(rows)}</span></div>`,
-        )
-        .join('')}
-      <div class="report-row"><b>Total</b><b>${sum(shifts, (s) => s.hours)}</b><b>${pay(shifts)}</b></div>
-      <p>Each shift rounds to the nearest hour. Exactly 30 minutes rounds down.</p>
-      <h3>Completed shifts</h3>${shifts
-        .map(
-          (s) => `<details class="report-shift">
-        <summary>${kindIcon(s.kind)}<span>${esc(s.name)} · ${shortDay(s.day)}<small>${time(s.entered)} – ${dateValue(s.exited) === s.day ? time(s.exited) : stampLabel(s.exited)}</small></span>
-        <b>${money(s.hours * s.rate)}</b></summary>
-        <div class="detail-body"><small>${duration(s.exited - s.entered)} worked · ${money(s.rate)}/hr${s.revision ? ' · Edited by admin' : ''}</small>
-        ${completedActions(s)}${taskList(s.tasks)}
-        ${s.notes ? `<p class="note">${esc(s.notes)}</p>` : ''}</div></details>`,
-        )
-        .join('')}`;
+    results.innerHTML = `<div class="pay-overview">
+       <div><small>${sum(shifts, (s) => s.hours)} billable hours</small><strong>${money(sum(shifts, cost))}</strong></div>
+       <div><small>Recorded paid</small><strong>${money(sum(shifts, (s) => s.paid || 0))}</strong></div>
+       <div><small>Outstanding</small><strong>${money(sum(shifts.filter(unpaid), cost))}</strong></div>
+      </div>
+      ${Object.values(byUser).map(personBalance).join('')}
+      <small class="pay-help">Each completed shift rounds to the nearest hour. Exactly 30 minutes rounds down. Check older payments before treating an unrecorded balance as due.</small>
+      <div id="pay-details">${paymentDetails()}</div>`;
   } catch (e) {
-    results.textContent = e.message;
+    if (request === reportRequest) results.textContent = e.message;
   }
 }
+function selectedEntries() {
+  return Array.from(dialog.querySelectorAll('[name=entry]:checked'), (box) => completedShift(box.value));
+}
+function showPayment(user) {
+  const due = reportShifts.filter((s) => s.user === user && unpaid(s));
+  modal(
+    'Record payment',
+    `<form data-form="payment">
+    <input type="hidden" name="user" value="${user}">
+    <p><strong>${esc(due.at(-1).name)}</strong> · Select the shifts you already paid. This only records a payment. No money will be sent.</p>
+    <div class="pay-entries">${due
+      .map(
+        (s) => `<label><input type="checkbox" name="entry" value="${s.id}" checked>
+      <span>${paidDate(s.day)}<small>${cap(s.kind)} · ${s.hours} hr</small></span><b>${money(cost(s))}</b></label>`,
+      )
+      .join('')}</div>
+    <div class="row between pay-amount">Amount paid <strong id="payment-total" aria-live="polite"></strong></div>
+    <label>Paid on<input type="date" name="paidOn" max="${ui.data.day}" value="${ui.data.day}" required></label>
+    <label>Payment method<select name="method" required><option value="">Choose a method</option>
+      ${ui.data.paymentMethods.map((name) => `<option>${esc(name)}</option>`).join('')}</select></label>
+    ${footer('Mark as paid')}</form>`,
+  );
+  function calculate() {
+    const selected = selectedEntries();
+    $('#payment-total').textContent = money(sum(selected, cost));
+    const form = dialog.querySelector('form');
+    form.elements.paidOn.min = selected.length ? dateValue(Math.max(...selected.map((s) => s.exited))) : '';
+    form.querySelector('.primary').disabled = selected.length === 0;
+  }
+  dialog.querySelector('.pay-entries').addEventListener('change', calculate);
+  calculate();
+}
+Object.assign(ui.actions, {
+  payBalance() {
+    const start = ui.data.dashboard.pay.start;
+    if (start) {
+      dates = { start, end: ui.data.day };
+      payFilter = 'unpaid';
+    } else week();
+    return ui.actions.tab({ value: 'report' });
+  },
+  payDay({ value }) {
+    dates = { start: value, end: value };
+    payFilter = 'paid';
+    return ui.actions.tab({ value: 'report' });
+  },
+  payFilter({ value }) {
+    payFilter = value;
+    $('#pay-details').innerHTML = paymentDetails();
+  },
+  recordPayment({ id }) {
+    showPayment(Number(id));
+  },
+  undoPayment({ id }) {
+    const s = completedShift(id);
+    ask(
+      'Undo paid status?',
+      `Remove ${money(s.paid)} from the amount recorded for ${s.name} on ${paidDate(s.day)}? Only this shift will show as unpaid. This does not reverse a money transfer.`,
+      'Undo paid status',
+      () => ui.save('undo-payment', { shift: s.id, receipt: s.receipt }, 'Payment record reversed'),
+    );
+  },
+});
+ui.forms.payment = ({ user, paidOn, method }) => {
+  const entries = selectedEntries().map((s) => ({ id: s.id, revision: s.revision, amount: cost(s) }));
+  return ui.save('record-payment', { user: Number(user), paidOn, method, entries }, 'Payment recorded');
+};
+
 export function admin() {
+  if (ui.tab === 'dashboard') return dashboard(shiftStatus);
   return { calendar, team, lists, announcements, report }[ui.tab]();
 }
 
@@ -479,6 +591,13 @@ document.addEventListener('change', (e) => {
   }
 });
 Object.assign(ui.actions, {
+  async reviewDay({ value }) {
+    ui.tab = 'calendar';
+    ui.filter = 0;
+    ui.calendarView = 'day';
+    await selectDay(value);
+    window.scrollTo(0, 0);
+  },
   async day({ value }) {
     await selectDay(value);
     if (window.matchMedia('(max-width: 900px)').matches) $('.day-panel')?.scrollIntoView({ block: 'start' });
@@ -502,7 +621,7 @@ Object.assign(ui.actions, {
   plan({ id }) {
     const d = ui.data;
     const p = d.schedule.find((p) => p.id === Number(id)) || {
-      user: ui.filter,
+      user: ui.tab === 'dashboard' ? 0 : ui.filter,
       day: ui.day,
       kind: 'morning',
       ...d.windows.morning,
@@ -564,7 +683,9 @@ Object.assign(ui.actions, {
         <label>Clock-out<input type="time" name="end" value="${timeValue(s.exited)}" required></label>
       </div>
       <label>Clock-out date<input type="date" name="endDay" min="${s.day}" max="${ui.data.day}" value="${dateValue(s.exited)}" required></label>
-      <label>Shift notes<textarea name="notes" rows="3" maxlength="3000">${esc(s.notes)}</textarea></label>
+      <label>Handoff for the next caregiver<textarea name="handoff" rows="2" maxlength="1500">${esc(s.handoff)}</textarea></label>
+      <label class="row"><input type="checkbox" name="important" ${s.important ? 'checked' : ''}>Highlight as important</label>
+      <label>Private note to admin<textarea name="notes" rows="3" maxlength="3000">${esc(s.notes)}</textarea></label>
       ${s.revision ? `<small>Original times · ${stampLabel(s.original_entered)} – ${stampLabel(s.original_exited)}</small>` : ''}
       <small>Hours and pay update for this shift only. Checklist times and location readings stay as recorded.</small>
       ${footer()}</form>`,
@@ -630,7 +751,7 @@ Object.assign(ui.forms, {
   async completed(b) {
     await ui.save(
       'edit-completed',
-      { ...b, id: Number(b.id), revision: Number(b.revision) },
+      { ...b, id: Number(b.id), revision: Number(b.revision), important: !!b.important },
       'Completed shift updated',
     );
   },
@@ -676,6 +797,7 @@ Object.assign(ui.forms, {
   },
   range(b) {
     dates = b;
+    payFilter = 'all';
     return loadReport();
   },
 });

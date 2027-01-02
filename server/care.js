@@ -4,7 +4,8 @@ import { checklist, instant, laundryLabels, optional, phoenix, supplies, templat
 
 import { announcements } from './announcements.js';
 import { paidHours } from './payroll.js';
-import { changeCompletedShift } from './completed.js';
+import { changeCompletedShift, saveHandoff } from './completed.js';
+import { paymentMethods, recordPayment, undoPayment, unrecorded } from './payments.js';
 import { locations } from './location.js';
 import { date, days, kind, offset, weekday, savePlan, ensureSchedule } from './schedule.js';
 
@@ -35,6 +36,35 @@ export function care(store, alerts) {
   }
   const open = async (id) =>
     one('SELECT id,day,entered,kind,plan,routine_seen FROM shifts WHERE "user"=? AND exited IS NULL', id);
+  async function lastHandoff() {
+    // Share only the explicit handoff and unfinished checklist, never private shift notes.
+    const source = await one(`SELECT s.id,s.day,s.name,s.kind,s.exited,h.body,h.important FROM shifts s
+      LEFT JOIN handoffs h ON h.shift=s.id WHERE s.exited IS NOT NULL AND s.removed IS NULL
+      ORDER BY s.exited DESC,s.id DESC LIMIT 1`);
+    if (!source) return null;
+    const tasks = (await shiftTasks(source))
+      .filter((t) => (t.required || !t.activity || t.scheduled) && !t.done && !t.covered)
+      .map((t) => t.title);
+    const { id, ...handoff } = source;
+    return { ...handoff, tasks };
+  }
+  async function dashboard(day, time) {
+    const plans = await all(
+      `SELECT p.id,p.day,p.kind,p.start,p."end",u.name,s.id AS shift FROM schedule p
+      JOIN users u ON u.id=p."user" LEFT JOIN shifts s ON s.plan=p.id
+      WHERE p.day=? ORDER BY p.start,p.id`,
+      day,
+    );
+    const next = await one(
+      `SELECT p.day,p.kind,p.start,p."end",u.name FROM schedule p JOIN users u ON u.id=p."user"
+      WHERE (p.day>? OR (p.day=? AND p.start>?)) AND NOT EXISTS(SELECT 1 FROM shifts s WHERE s.plan=p.id)
+      ORDER BY p.day,p.start,p.id LIMIT 1`,
+      day,
+      day,
+      time,
+    );
+    return { plans, next: next || null, pay: await unrecorded(store) };
+  }
   const inbox = async (id) => ({
     messages: await all(
       `SELECT m.*,o.id AS mail,o.kind,o.sent,o.attempts,o.canceled FROM messages m LEFT JOIN outbox o ON o.message=m.id
@@ -94,6 +124,7 @@ export function care(store, alerts) {
       status.announcement = await notices.next(user);
       const active = await open(user.id);
       status.active = active ? { ...active, tasks: await shiftTasks(active) } : null;
+      status.handoff = active ? await lastHandoff() : null;
       status.schedule = await all(
         `SELECT p.*,s.entered,s.exited FROM schedule p LEFT JOIN shifts s ON s.plan=p.id
         WHERE p."user"=? AND p.day>=? ORDER BY p.day,p.start LIMIT 60`,
@@ -105,6 +136,9 @@ export function care(store, alerts) {
         user.id,
       );
     } else {
+      status.paymentMethods = paymentMethods;
+      status.dashboard = await dashboard(day, time);
+      status.handoff = await lastHandoff();
       status.announcements = await notices.list();
       status.hasHome = !!(await location.home());
       status.templates = await templates(store);
@@ -130,7 +164,9 @@ export function care(store, alerts) {
       status.shifts = await Promise.all(
         (
           await all(
-            'SELECT * FROM shifts WHERE removed IS NULL AND day BETWEEN ? AND ? ORDER BY entered',
+            `SELECT s.*,h.body AS handoff,h.important,p.paid_on FROM shifts s
+             LEFT JOIN handoffs h ON h.shift=s.id LEFT JOIN shift_payments p ON p.shift=s.id AND p.voided IS NULL
+             WHERE s.removed IS NULL AND s.day BETWEEN ? AND ? ORDER BY s.entered`,
             from,
             to,
           )
@@ -140,7 +176,8 @@ export function care(store, alerts) {
           tasks: await shiftTasks(s),
         })),
       );
-      status.open = await all('SELECT id,name,day,kind,entered FROM shifts WHERE exited IS NULL');
+      status.open = await all(`SELECT s.id,s.name,s.day,s.kind,s.entered,p."end" FROM shifts s
+        LEFT JOIN schedule p ON p.id=s.plan WHERE s.exited IS NULL ORDER BY s.entered`);
     }
     return status;
   }
@@ -204,25 +241,23 @@ export function care(store, alerts) {
     return { ok: true };
   }
   async function addGrocery(user, title, translatedId) {
-    return transaction(async () => {
-      // Check the current household list inside the write transaction. Another
-      // device may have bought or restored the item since this form was opened.
-      const items = await all('SELECT id,title,bought FROM groceries WHERE removed IS NULL');
-      let existing = findGrocery(items, title);
-      if (!existing && translatedId != null) {
-        // A translated label is only a hint. Recheck its saved name against the current list.
-        const original = items.find((item) => item.id === translatedId);
-        check(original, 'This item was already removed.', 404);
-        existing = findGrocery(items, original.title);
-      }
-      if (existing) {
-        if (existing.bought == null) return { ok: true, alreadyNeeded: true };
-        await setGroceryBought(user, existing.id, false);
-        return { ok: true, restored: true };
-      }
-      await run('INSERT INTO groceries(title,added,"user") VALUES(?,?,?)', title, Date.now(), user.id);
-      return { ok: true };
-    });
+    // Check the current household list inside the write transaction. Another
+    // device may have bought or restored the item since this form was opened.
+    const items = await all('SELECT id,title,bought FROM groceries WHERE removed IS NULL');
+    let existing = findGrocery(items, title);
+    if (!existing && translatedId != null) {
+      // A translated label is only a hint. Recheck its saved name against the current list.
+      const original = items.find((item) => item.id === translatedId);
+      check(original, 'This item was already removed.', 404);
+      existing = findGrocery(items, original.title);
+    }
+    if (existing) {
+      if (existing.bought == null) return { ok: true, alreadyNeeded: true };
+      await setGroceryBought(user, existing.id, false);
+      return { ok: true, restored: true };
+    }
+    await run('INSERT INTO groceries(title,added,"user") VALUES(?,?,?)', title, Date.now(), user.id);
+    return { ok: true };
   }
   async function reorderGroceries({ original, order }) {
     check(Array.isArray(original) && Array.isArray(order), 'Invalid grocery order.');
@@ -255,6 +290,8 @@ export function care(store, alerts) {
     });
   }
   async function update(path, user, b) {
+    if (user.admin && path === 'record-payment') return recordPayment(store, user, b);
+    if (user.admin && path === 'undo-payment') return undoPayment(store, b);
     if (user.admin && (path === 'edit-completed' || path === 'remove-completed'))
       return changeCompletedShift(store, b, path === 'remove-completed');
     if (path === 'grocery-order') return reorderGroceries(b);
@@ -325,16 +362,20 @@ export function care(store, alerts) {
         supplies.includes(b.item) && ['Stocked', 'Low', 'Out'].includes(b.level),
         'Select a supply and level.',
       );
-      const old = await one('SELECT level FROM stock WHERE item=?', b.item);
-      await run(
-        'INSERT INTO stock VALUES(?,?,?,?,?) ON CONFLICT(item) DO UPDATE SET level=excluded.level,note=excluded.note,updated=excluded.updated,"user"=excluded."user"',
-        b.item,
-        b.level,
-        b.note ? field(b.note, 140) : '',
-        Date.now(),
-        user.id,
-      );
-      if (old?.level !== b.level && b.level !== 'Stocked') {
+      const result = await transaction(async () => {
+        const old = await one('SELECT level FROM stock WHERE item=?', b.item);
+        await run(
+          'INSERT INTO stock VALUES(?,?,?,?,?) ON CONFLICT(item) DO UPDATE SET level=excluded.level,note=excluded.note,updated=excluded.updated,"user"=excluded."user"',
+          b.item,
+          b.level,
+          b.note ? field(b.note, 140) : '',
+          Date.now(),
+          user.id,
+        );
+        const shopping = b.level !== 'Stocked' && b.item !== 'Groceries' ? await addGrocery(user, b.item) : null;
+        return { changed: old?.level !== b.level, shopping };
+      });
+      if (result.changed && b.level !== 'Stocked') {
         if (!user.admin)
           await alerts.alertAdmin(
             'supply',
@@ -347,6 +388,7 @@ export function care(store, alerts) {
               (b.note || ''),
           );
       }
+      return { ok: true, shopping: result.shopping };
     } else if (path === 'feedback' && !user.admin) {
       const message = field(b.message, 2000);
       check(['urgent', 'supply', 'normal'].includes(b.category), 'Choose a feedback category.');
@@ -362,7 +404,7 @@ export function care(store, alerts) {
       );
     } else if (path === 'grocery') {
       if (b.id) return setGroceryBought(user, b.id, b.bought);
-      return addGrocery(user, field(b.title, 80), b.translatedId);
+      return transaction(() => addGrocery(user, field(b.title, 80), b.translatedId));
     } else if (user.admin && path === 'plan') return plan(b);
     else if (user.admin && path === 'template') {
       kind(b.kind);
@@ -403,16 +445,25 @@ export function care(store, alerts) {
       } else {
         const exited = Date.now();
         const notes = b.notes ? field(b.notes, 3000) : '';
+        const handoff = b.handoff ? field(b.handoff, 1500) : '';
+        check(b.important === undefined || typeof b.important === 'boolean', 'Check the handoff.');
         if (b.urgent) check(notes, 'Enter a note for the urgent alert.');
         const locationEnabled = await transaction(async () => {
+          if (handoff || b.important) await saveHandoff(store, shift.id, handoff, b.important ?? false);
           await run('UPDATE shifts SET notes=?,exited=? WHERE id=?', notes, exited, shift.id);
           return location.begin(shift.id, 'out', b.shareLocation, user);
         });
         await alerts.checkLocations();
-        if (notes && !user.admin)
+        if ((notes || handoff) && !user.admin)
           await alerts.alertAdmin(
             b.urgent ? 'urgent' : 'shift_note',
-            (b.urgent ? 'Urgent shift note' : 'Shift note') + ' from ' + user.name + ' — ' + notes,
+            (b.urgent ? 'Urgent shift note' : 'Shift note') +
+              ' from ' +
+              user.name +
+              ' — ' +
+              [notes, handoff && (b.important ? 'Important handoff' : 'Handoff') + ' · ' + handoff]
+                .filter(Boolean)
+                .join('\n\n'),
             'shift-' + shift.id,
           );
         return { entered: shift.entered, exited, kind: shift.kind, locationEnabled };
@@ -427,7 +478,8 @@ export function care(store, alerts) {
     return Promise.all(
       (
         await all(
-          `SELECT s.*,u.phone FROM shifts s JOIN users u ON u.id=s."user"
+          `SELECT s.*,u.phone,h.body AS handoff,h.important,p.receipt,p.paid_on,p.method,p.amount AS paid FROM shifts s JOIN users u ON u.id=s."user"
+          LEFT JOIN handoffs h ON h.shift=s.id LEFT JOIN shift_payments p ON p.shift=s.id AND p.voided IS NULL
       WHERE s.day BETWEEN ? AND ? AND s.exited IS NOT NULL AND s.removed IS NULL ORDER BY s.entered`,
           start,
           end,

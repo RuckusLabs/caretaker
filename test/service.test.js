@@ -232,7 +232,8 @@ test('Schedules, both task lists, server time, isolation, shared stock, grocerie
   const item = (await c('state')).groceries[0];
   await c('grocery', { id: item.id, bought: true });
   const shared = await other('state');
-  assert.ok(shared.groceries[0].bought);
+  assert.ok(shared.groceries.find((row) => row.id === item.id).bought);
+  assert.equal(shared.groceries[0].title, 'Wet wipes');
   assert.equal(shared.stock[0].note, '1 pack');
   assert.ok(shared.latest.litter.done);
   await a('template', { kind: 'morning', items: ['New item'] });

@@ -76,6 +76,23 @@ export function openStore(file) {
       entered INTEGER NOT NULL, exited INTEGER, notes TEXT DEFAULT '', reminded INTEGER DEFAULT 0
     );
     CREATE UNIQUE INDEX IF NOT EXISTS one_open ON shifts(user) WHERE exited IS NULL;
+    CREATE TABLE IF NOT EXISTS handoffs (
+      shift INTEGER PRIMARY KEY REFERENCES shifts(id),
+      body TEXT NOT NULL,
+      important INTEGER NOT NULL CHECK (important IN (0,1))
+    );
+    CREATE TABLE IF NOT EXISTS shift_payments (
+      shift INTEGER NOT NULL REFERENCES shifts(id),
+      receipt TEXT NOT NULL,
+      amount INTEGER NOT NULL CHECK (amount > 0),
+      paid_on TEXT NOT NULL,
+      method TEXT NOT NULL,
+      recorded INTEGER NOT NULL,
+      recorded_by INTEGER NOT NULL REFERENCES users(id),
+      voided INTEGER,
+      PRIMARY KEY(shift,receipt)
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS current_payment ON shift_payments(shift) WHERE voided IS NULL;
     CREATE TABLE IF NOT EXISTS location_checks (
       shift INTEGER NOT NULL REFERENCES shifts, phase TEXT NOT NULL CHECK(phase IN ('in','out')),
       status TEXT NOT NULL, latitude REAL, longitude REAL, accuracy INTEGER,

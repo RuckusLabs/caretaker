@@ -29,7 +29,8 @@ import {
   content,
   translationStatus,
 } from './common.js';
-import { admin, loadReport, refreshShiftLabels, reportWeek } from './admin.js';
+import { admin, loadReport, refreshShiftLabels, refreshAttention, reportWeek } from './admin.js';
+import { handoffCard } from './dashboard.js';
 import { groceries } from './groceries.js';
 import {
   spanish,
@@ -199,13 +200,32 @@ Object.assign(ui.forms, {
     await refresh();
   },
   async stock(b) {
-    await ui.save('stock', b, tr('Supply updated', 'Suministro actualizado'));
+    const { shopping } = await ui.save('stock', b);
+    toast(
+      !shopping
+        ? tr('Supply updated', 'Suministro actualizado')
+        : shopping.alreadyNeeded
+          ? tr('Supply updated · Already on the list', 'Suministro actualizado · Ya está en la lista')
+          : shopping.restored
+            ? tr('Moved back to To buy', 'Volvió a Por comprar')
+            : tr('Added to the shopping list', 'Se agregó a la lista de compras'),
+    );
   },
   async feedback(b) {
     await ui.save('feedback', b, tr('Message sent to the admin', 'Mensaje enviado al administrador'));
   },
   async finish(b) {
-    const result = await punch('out', { shift: ui.data.active.id, notes: b.notes.trim(), urgent: !!b.urgent });
+    const handoff = b.handoff.trim(),
+      notes = b.notes.trim();
+    if (b.important && !handoff) throw new Error('Enter a handoff to mark it important.');
+    if (b.urgent && !notes) throw new Error('Enter a note for the urgent alert.');
+    const result = await punch('out', {
+      shift: ui.data.active.id,
+      notes,
+      urgent: !!b.urgent,
+      handoff,
+      important: !!b.important,
+    });
     if (!result) return;
     dialog.close();
     clearInterval(timer);
@@ -221,17 +241,19 @@ Object.assign(ui.forms, {
   },
 });
 
+const adminTabs = [
+  ['dashboard', 'Dashboard', 'house'],
+  ['calendar', 'Calendar', 'calendar-days'],
+  ['announcements', 'Announcements', 'megaphone'],
+  ['team', 'Caregivers', 'users-round'],
+  ['lists', 'Checklists', 'list-checks'],
+  ['house', 'Household', 'shopping-cart'],
+  ['report', 'Hours & pay', 'clock-3'],
+];
 function nav() {
   const d = ui.data;
   const tabs = d.user.admin
-    ? [
-        ['calendar', 'Calendar'],
-        ['announcements', 'Announcements'],
-        ['team', 'Caregivers'],
-        ['lists', 'Checklists'],
-        ['house', 'Household'],
-        ['report', 'Hours & pay'],
-      ]
+    ? adminTabs
     : [
         ['shift', tr('My shift', 'Mi turno')],
         ['schedule', tr('Schedule', 'Horario')],
@@ -241,9 +263,12 @@ function nav() {
   document.title = tabs.find((t) => t[0] === ui.tab)[1] + ' · Caretaker';
   header.innerHTML =
     brand +
-    `<nav>${tabs.map(([id, title]) => `<button class="${ui.tab === id ? 'selected' : ''}" data-action="tab" data-value="${id}" ${ui.tab === id ? 'aria-current="page"' : ''}>${title}</button>`).join('')}</nav>
+    `<nav class="${d.user.admin ? 'admin-nav' : ''}">${tabs.map(([id, title]) => `<button class="${ui.tab === id ? 'selected' : ''}" data-action="tab" data-value="${id}" ${ui.tab === id ? 'aria-current="page"' : ''}>${title}</button>`).join('')}${d.user.admin ? `<button data-action="more" class="more-nav ${!['dashboard', 'calendar'].includes(ui.tab) ? 'selected' : ''}">More ${icon('chevron-down')}</button>` : ''}</nav>
     <div class="row account">${flags()}<button data-action="notifications" class="round secondary ${d.messages.some((m) => !m.seen) ? 'unread' : ''}" aria-label="${tr('Notifications', 'Notificaciones')}">${icon('bell')}</button>
     <button class="secondary" data-action="logout" aria-label="${tr('Sign out', 'Cerrar sesión')}">${icon('log-out')}<span>${tr('Sign out', 'Cerrar sesión')}</span></button></div>`;
+  const navBar = header.querySelector('nav'),
+    selected = navBar.querySelector('.selected');
+  if (navBar.scrollWidth > navBar.clientWidth) navBar.scrollLeft = selected.offsetLeft - navBar.offsetLeft - 20;
 }
 
 function overview() {
@@ -428,7 +453,7 @@ function shift() {
   const d = ui.data;
   return `<div class="page-title row between"><div>${dateLine()}<h1>${tr('Hello,', 'Hola,')} ${esc(d.user.name.split(' ')[0])}</h1></div>
       <button class="secondary" data-action="feedback">${icon('clipboard-list')} ${tr('Send feedback', 'Enviar mensaje')}</button></div>
-    <div class="columns"><div class="stack">${d.active ? active(d.active) : ready()}</div>${overview()}</div>`;
+    <div class="columns"><div class="stack">${d.active ? handoffCard(d.handoff) + active(d.active) : ready()}</div>${overview()}</div>`;
 }
 function tick() {
   if ($('#elapsed') && ui.data.active) {
@@ -497,14 +522,18 @@ function draw() {
 async function refresh(quiet = false, resume = false) {
   const id = ++revision;
   const params = new URLSearchParams();
-  if (ui.month) params.set('month', ui.month);
+  if (ui.month && ui.tab !== 'dashboard') params.set('month', ui.month);
   if (resume) params.set('resume', '1');
   const data = await api('state' + (params.size ? '?' + params : ''));
   if (id !== revision) return;
   if (ui.data?.user && ui.data.user.id !== data.user?.id) return location.reload();
   if (ui.data?.day !== data.day) choice = '';
   if (quiet && (busy || dialog.open || document.activeElement?.matches('input,textarea,select'))) return;
-  if (quiet && JSON.stringify({ ...data, now: 0, time: 0 }) === JSON.stringify({ ...ui.data, now: 0, time: 0 })) {
+  if (
+    quiet &&
+    !(ui.tab === 'dashboard' && data.time !== ui.data.time) &&
+    JSON.stringify({ ...data, now: 0, time: 0 }) === JSON.stringify({ ...ui.data, now: 0, time: 0 })
+  ) {
     ui.data.now = data.now;
     ui.data.time = data.time;
     if (ui.tab === 'calendar') refreshShiftLabels();
@@ -513,6 +542,10 @@ async function refresh(quiet = false, resume = false) {
   ui.data = data;
   ui.day ||= data.day;
   ui.month ||= data.day?.slice(0, 7);
+  if (ui.tab === 'dashboard') {
+    ui.month = data.day?.slice(0, 7);
+    ui.day = data.day;
+  }
   const pay = location.hash.match(/^#pay=(20\d\d-\d\d-\d\d)$/)?.[1];
   if (data.user?.admin && pay && Number.isFinite(Date.parse(pay))) {
     reportWeek(pay);
@@ -577,9 +610,23 @@ Object.assign(ui.actions, {
     clearTranslations();
     location.replace(ui.data.user.admin ? './admin.html' : './');
   },
-  tab({ value }) {
+  more() {
+    modal(
+      'Admin menu',
+      `<div class="admin-menu">${adminTabs
+        .slice(2)
+        .map(
+          ([value, title, symbol]) =>
+            `<button class="dash-line" data-action="tab" data-value="${value}">${icon(symbol)}<span class="dash-main">${title}</span>${icon(ui.tab === value ? 'check' : 'chevron-right')}</button>`,
+        )
+        .join('')}</div>`,
+    );
+  },
+  async tab({ value }) {
+    if (dialog.open) dialog.close();
     ui.tab = value;
-    draw();
+    if (value === 'dashboard') await refresh();
+    else draw();
     window.scrollTo(0, 0);
   },
   choose({ value }) {
@@ -617,9 +664,11 @@ Object.assign(ui.actions, {
     modal(
       tr('Clock out?', '¿Registrar salida?'),
       `<form data-form="finish"><p>${count ? tr(count + ' unfinished task' + (count === 1 ? '' : 's') + ' will stay unchecked. ', count === 1 ? 'Quedará 1 tarea sin marcar. ' : `Quedarán ${count} tareas sin marcar. `) : ''}${tr('Your checklist will be saved. You’ll stay signed in unless you sign out.', 'Se guardará tu lista de tareas. Tu sesión seguirá abierta hasta que la cierres.')}</p>
-      <label>${tr('Shift notes (optional)', 'Notas del turno (opcional)')}<textarea maxlength="3000" name="notes" rows="4" placeholder="${tr('Anything your admin should know?', '¿Algo que deba saber el administrador?')}"></textarea></label>
-      <small>${tr('The admin gets a notification for every note.', 'El administrador recibirá un aviso por cada nota.')}</small>
-      <label class="row"><input type="checkbox" name="urgent">${tr('Mark note as urgent', 'Marcar nota como urgente')}</label>${clockControls('out')}</form>`,
+      <label>${tr('Handoff for the next caregiver', 'Nota para el siguiente turno')}<textarea maxlength="1500" name="handoff" rows="3" placeholder="${tr('What should the next caregiver know?', '¿Qué debe saber la siguiente persona?')}"></textarea></label>
+      <small>${tr('Optional. Shared with the next caregiver and the admin, along with unfinished tasks.', 'Opcional. Se comparte con la persona del siguiente turno y el administrador, junto con las tareas sin marcar.')}</small>
+      <label class="row"><input type="checkbox" name="important">${tr('Highlight as important', 'Marcar como importante')}</label>
+      <label>${tr('Private note to admin', 'Nota privada para el administrador')}<textarea maxlength="3000" name="notes" rows="2" placeholder="${tr('Optional · Only the admin sees this', 'Opcional · Solo la verá el administrador')}"></textarea></label>
+      <label class="row"><input type="checkbox" name="urgent">${tr('Mark private note as urgent', 'Marcar nota privada como urgente')}</label>${clockControls('out')}</form>`,
     );
   },
   stock({ value }) {
@@ -631,6 +680,7 @@ Object.assign(ui.actions, {
       ${['Stocked', 'Low', 'Out'].map((l) => `<option value="${l}" ${record?.level === l ? 'selected' : ''}>${label(l)}</option>`).join('')}</select></label>
       <label>${tr('Quantity or notes (optional)', 'Cantidad o notas (opcional)')}<input maxlength="140" name="note" placeholder="${tr('e.g. 2 packs left', 'Por ejemplo, quedan 2 paquetes')}" value="${esc(record?.note)}"></label>
       ${ui.data.user.admin ? '' : `<small>${tr('Marking a supply Low or Out alerts the admin.', 'Si eliges «Queda poco» o «Agotado», se avisará al administrador.')}</small>`}
+      ${value === 'Groceries' ? '' : `<small>${tr('Low or Out also puts this item on the shopping list.', 'Si eliges «Queda poco» o «Agotado», se agrega a la lista de compras.')}</small>`}
       ${spanish() && record?.note ? `<p class="note">${content(record.note)}</p>` : ''}${record ? `<p>${tr('Last updated by', 'Último cambio por')} ${esc(record.name)} ${when(record.updated)}</p>` : ''}${footer(tr('Update stock', 'Guardar cambios'))}</form>`,
     );
   },
@@ -825,6 +875,7 @@ function inboxRows(alerts) {
   );
 }
 function updateBell() {
+  if (ui.tab === 'dashboard') refreshAttention();
   $('[data-action="notifications"]')?.classList.toggle(
     'unread',
     ui.data.messages.some((m) => !m.seen),

@@ -92,6 +92,8 @@ const labels = new Map(
     'This shift is no longer active.': 'Este turno ya no está activo.',
     'This shift is not active for you.': 'No tienes este turno activo.',
     'Enter a note for the urgent alert.': 'Escribe una nota para enviar la alerta urgente.',
+    'Enter a handoff to mark it important.': 'Escribe una nota de entrega para marcarla como importante.',
+    'Check the handoff.': 'Revisa la nota de entrega.',
     'Task not found.': 'No se encontró la tarea.',
     'Check the item status.': 'Revisa el estado del artículo.',
     'Check the task status.': 'Revisa el estado de la tarea.',

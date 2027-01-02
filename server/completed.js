@@ -37,10 +37,22 @@ export async function changeCompletedShift(store, body, remove) {
     const s = await store.one('SELECT * FROM shifts WHERE id=? AND removed IS NULL', body.id ?? 0);
     check(s?.exited != null, 'This completed shift is unavailable. Refresh and try again.', 409);
     check(s.revision === body.revision, 'This shift changed. Refresh and review it before trying again.', 409);
+    check(
+      !(await store.one('SELECT 1 FROM shift_payments WHERE shift=? AND voided IS NULL', s.id)),
+      'This shift is marked paid. Undo the payment record in Hours & pay before changing the shift.',
+      409,
+    );
     const now = Date.now();
     if (remove) {
       await removeOccurrence(store, s, now);
       return { ok: true };
+    }
+    if (body.handoff !== undefined) {
+      check(
+        typeof body.handoff === 'string' && body.handoff.length <= 1500 && typeof body.important === 'boolean',
+        'Check the handoff.',
+      );
+      await saveHandoff(store, s.id, body.handoff.trim(), body.important);
     }
     const entered = punch(s.day, body.start, s.entered, s.original_entered);
     const exited = punch(date(body.endDay), body.end, s.exited, s.original_exited);
@@ -71,4 +83,16 @@ export async function changeCompletedShift(store, body, remove) {
     );
     return { ok: true };
   });
+}
+
+export async function saveHandoff(store, id, body, important) {
+  check(!important || body, 'Enter a handoff to mark it important.');
+  if (!body) return store.run('DELETE FROM handoffs WHERE shift=?', id);
+  return store.run(
+    `INSERT INTO handoffs(shift,body,important) VALUES(?,?,?)
+    ON CONFLICT(shift) DO UPDATE SET body=excluded.body,important=excluded.important`,
+    id,
+    body,
+    Number(important),
+  );
 }

@@ -7,6 +7,7 @@ for (const name of [
   'index.html',
   'app.js',
   'admin.js',
+  'dashboard.js',
   'common.js',
   'groceries.js',
   'grocery-match.js',

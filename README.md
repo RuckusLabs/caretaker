@@ -12,9 +12,23 @@ Caretaker runs one household on Arizona time. The web interface is a progressive
 4. Tap a task to record the server time. Tap it again to undo the check while the shift is open. By default, baths are due on Sunday and Wednesday, and sheet changes on Monday and Wednesday. At clock-in, a popup lists any of these scheduled tasks still due. Earlier completions that day count toward the checklist and keep the original caregiver’s name and timestamp. Each shift still needs its own litter check. An incomplete checklist never prevents clock-out.
 5. Under **Checklists → Care reminders**, select the days for each task or clear all days to make it optional. Changes to the reminders and shift checklists apply at the next clock-in. **Hours & pay** uses the rate stored at clock-in and rounds each shift to the nearest hour, with exactly 30 minutes rounded down.
 
+## Dashboard and shift handoff
+
+The admin lands on **Dashboard**. See who is clocked in and who is next, open a day to check the roster, or expand the remaining tasks on a shift. **Needs attention** groups missed check-ins, late clock-outs and unread urgent, location and supply alerts. The inbox link opens all messages. The other cards link to Hours & pay and the shopping list. On small screens use **More** to reach additional admin tabs.
+
+At clock-out, **Handoff for the next caregiver** is optional. **Highlight as important** draws attention to that handoff. **Private note to admin** is separate. Only a private note marked urgent triggers urgent email escalation. The admin receives one inbox alert and optional generic push per clock-out with either type of note. Existing private notes stay private.
+
+After clock-in the caregiver sees the latest completed shift’s shared note, name, time and unfinished required or scheduled tasks. Tasks already covered on that shift are excluded. The new checklist stays independent. Spanish mode translates the shared text on the device. The admin can review prior handoffs by date.
+
 ## Weekly hours and pay
 
 The admin email is scheduled for Monday at 7:15 AM Arizona time. It covers the previous Monday through Sunday, using each shift’s Arizona start date. The report lists hours and pay by caregiver, totals, and the count of open shifts excluded from payment. Removed shifts are excluded. Notes, phone numbers, task details and locations stay out of the email. The link opens that week in **Hours & pay**, including any corrections since the email was prepared. Review it before paying. Caretaker does not make payments.
+
+### Record payments
+
+Under **Hours & pay**, choose a work date range and select **Record payment** for a caregiver. Check the shifts the payment covered, enter the actual date and method, then choose **Mark as paid**. The amount is calculated from the selected shifts. Each shift is recorded in full. The payment date runs from the last selected clock-out through today in Arizona.
+
+Use **Paid** to review methods and dates. Expand a shift and choose **Undo paid status** to correct a record before editing or removing that shift. This changes only the selected shift and keeps an audit record. No money moves. The dashboard balance includes all completed work with positive pay and no recorded payment. Older shifts start without payment records, so check your own records before paying. The weekly summary includes recorded and outstanding totals for its week.
 
 ## Caregiver languages
 
@@ -27,6 +41,8 @@ Spanish mode translates the interface, shift reminders and standard tasks. The f
 Everyone signed in can see who last gave a bath, cleaned the litter box, changed the sheets and did laundry, with dates and times. Use **Give a bath**, **Clean cat litter box**, **Change bed sheets** or **Do laundry** on the checklist. These tasks also appear under **As needed** when absent from the regular list. Check **Do laundry** when the wash is complete. Starting a load or putting away clothes remains a separate step. Undoing a check restores the previous completion.
 
 ## Shared grocery list
+
+Marking **Gloves**, **Diapers** or **Wet wipes** Low or Out puts the item in **To buy** for everyone. The same matching rules apply to automatic and manual additions, including the fixed Spanish names. Marking supplies Stocked leaves the shopping history alone. Checking a purchase records the date without changing household stock. The general Groceries stock level does not create a shopping item.
 
 Under **Household → Grocery list**, tap **Reorder** when at least two items are still needed. Drag the handles or use the up and down arrows, then tap **Save order**. Admins and caregivers share the order. Cancel leaves it unchanged.
 
@@ -114,7 +130,7 @@ The [Caretaker project](https://supabase.com/dashboard/project/xeyxscyamgcpyyvcd
 - The production API is `https://xeyxscyamgcpyyvcddlg.supabase.co/functions/v1/caretaker/api/`. Only the Edge Function connects to the private `caretaker` schema. Row-level security is enabled and browser roles have no direct access. Keep the schema outside the exposed Data API schemas.
 - The function validates Caretaker's device-bound sessions. The platform JWT check is off because caregiver PINs and admin passwords use Caretaker's session format. The function checks the site origin and enforces permissions for each action. No service keys belong in the browser. Public admin registration is disabled.
 - The deployed database already contains the household, checklist templates, notification keys and migration history. Preserve the VAPID keys and subscription records when restoring backups. Before a database change, take a private PostgreSQL backup and verify it. Never commit a live dump, credentials or personal details.
-- The schema and worker migrations live in `supabase/migrations/`. Check migration history before applying new migrations. Never rerun the initial installation against an existing household. A blank database needs private provisioning of the admin, templates and settings before it serves traffic.
+- The schema and worker migrations live in `supabase/migrations/`. Check migration history before applying new migrations. Verify a private backup, then preview with `supabase db push --remote="$PROJECT_REF" --skip-vault --dry-run`. Apply only reviewed migrations with `supabase db push --remote="$PROJECT_REF" --skip-vault` before deploying the function. Never rerun the initial installation against an existing household. A blank database needs private provisioning of the admin, templates and settings before it serves traffic.
 
 ### Release changes
 

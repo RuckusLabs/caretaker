@@ -10,14 +10,16 @@ const line = ({ name, hours, amount }) =>
 async function summary(store, start) {
   const end = offset(start, 6);
   const shifts = await store.all(
-    `SELECT "user",name,rate,entered,exited FROM shifts
-    WHERE day BETWEEN ? AND ? AND removed IS NULL ORDER BY entered,id`,
+    `SELECT s."user",s.name,s.rate,s.entered,s.exited,p.amount AS paid FROM shifts s
+    LEFT JOIN shift_payments p ON p.shift=s.id AND p.voided IS NULL
+    WHERE s.day BETWEEN ? AND ? AND s.removed IS NULL ORDER BY s.entered,s.id`,
     start,
     end,
   );
   const people = new Map();
   const total = { name: 'Total', hours: 0, amount: 0 };
   let open = 0;
+  let paid = 0;
   for (const shift of shifts) {
     if (shift.exited == null) {
       open++;
@@ -30,6 +32,7 @@ async function summary(store, start) {
     total.hours += hours;
     person.amount += hours * shift.rate;
     total.amount += hours * shift.rate;
+    paid += shift.paid || 0;
     people.set(shift.user, person);
   }
   const lines = Array.from(people.values(), line);
@@ -41,6 +44,8 @@ async function summary(store, start) {
     ...lines,
     '',
     line(total),
+    'Recorded paid · ' + dollars(paid),
+    'No payment recorded · ' + dollars(total.amount - paid),
     '',
     'Each completed shift rounds to the nearest hour. Exactly 30 minutes rounds down.',
     'Review the latest hours and any corrections before paying.',
