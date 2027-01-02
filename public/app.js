@@ -63,7 +63,7 @@ languageFor(adminPath);
 if (spanish()) $('.care-loading').lastChild.textContent = 'Abriendo Caretaker…';
 const registration =
   'serviceWorker' in navigator
-    ? navigator.serviceWorker.register('./sw.js', { type: 'module' }).catch(() => null)
+    ? navigator.serviceWorker.register('./sw.js', { type: 'module', updateViaCache: 'none' }).catch(() => null)
     : null;
 const digits = (name, label, secret = false) => `<label class="digits"><span class="sr">${label}</span>
   <input type="${secret ? 'password' : 'text'}" aria-label="${label}" name="${name}" autocomplete="off" inputmode="numeric" maxlength="4" minlength="4" pattern="[0-9]{4}" required data-secret="${secret}">

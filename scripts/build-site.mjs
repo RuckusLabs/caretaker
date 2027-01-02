@@ -29,7 +29,7 @@ for (const [name, source] of files) {
     ? source
         .toString()
         .replace(
-          /\.\/(?:(?:app|admin|common|groceries|grocery-match|language|messages|translate|detect|translator-worker)\.js|style\.css|icons\.svg)(?=['"#])/g,
+          /\.\/(?:(?:app|admin|common|groceries|grocery-match|language|messages|translate|detect|translator-worker|sw)\.js|style\.css|icons\.svg)(?=['"#])/g,
           '$&?v=' + version,
         )
     : source;
