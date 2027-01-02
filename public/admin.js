@@ -294,7 +294,7 @@ const caregiverSettings = [
     key: 'missedCheckInAlerts',
     symbol: 'bell-ring',
     title: 'Missed check-in alerts',
-    detail: 'Alert the admin after 30 minutes. Email if unopened for 15 more minutes.',
+    detail: 'Notify the admin in the app and by push after 30 minutes. No email.',
   },
   {
     key: 'clockOutReminders',
@@ -359,6 +359,10 @@ function lists() {
   );
 }
 let dates;
+export function reportWeek(start) {
+  dates = { start, end: addDay(start, 6) };
+  ui.tab = 'report';
+}
 let reportShifts = [];
 function completedShift(id) {
   const shifts = ui.tab === 'report' ? reportShifts : ui.data.shifts;
@@ -374,6 +378,7 @@ function report() {
   return (
     page('Hours & pay') +
     `<section class="card">
+    <p>Last week’s hours and pay are emailed to the admin on Mondays at 7:15 AM Arizona time.</p>
     <form class="report-bar" data-form="range">
       <label>From<input type="date" name="start" value="${dates.start}" required></label>
       <label>To<input type="date" name="end" value="${dates.end}" required></label>
@@ -837,7 +842,7 @@ Object.assign(ui.actions, {
       ${frequencyField()}
       <label>Title (optional)<input name="title" maxlength="100" placeholder="Message from your admin"></label>
       <label>Message<textarea required name="body" rows="5" maxlength="2000" placeholder="What should they know?"></textarea></label>
-      <small>Starts at the next sign-in. No push notification or email will be sent.</small>
+      <small>Appears at sign-in or when the caregiver reopens the app. No push notification or email will be sent.</small>
       ${footer('Post announcement')}</form>`,
     );
     wireRecipients(dialog.querySelector('.recipients'));

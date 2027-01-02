@@ -3,6 +3,7 @@ import { findGrocery } from '../public/grocery-match.js';
 import { checklist, instant, laundryLabels, optional, phoenix, supplies, templates, windows } from './domain.js';
 
 import { announcements } from './announcements.js';
+import { paidHours } from './payroll.js';
 import { changeCompletedShift } from './completed.js';
 import { locations } from './location.js';
 import { date, days, kind, offset, weekday, savePlan, ensureSchedule } from './schedule.js';
@@ -34,6 +35,14 @@ export function care(store, alerts) {
   }
   const open = async (id) =>
     one('SELECT id,day,entered,kind,plan,routine_seen FROM shifts WHERE "user"=? AND exited IS NULL', id);
+  const inbox = async (id) => ({
+    messages: await all(
+      `SELECT m.*,o.id AS mail,o.kind,o.sent,o.attempts,o.canceled FROM messages m LEFT JOIN outbox o ON o.message=m.id
+        WHERE m."user"=? AND m.deleted IS NULL ORDER BY m.id DESC LIMIT 100`,
+      id,
+    ),
+    devices: (await all('SELECT endpoint FROM subscriptions WHERE "user"=?', id)).map((s) => s.endpoint),
+  });
   async function state(user, query) {
     const now = Date.now(),
       { day, time } = phoenix(now);
@@ -53,12 +62,7 @@ export function care(store, alerts) {
       supplies,
       user: { name: user.name, id: user.id, admin: !!user.admin },
       pushKey: alerts.publicKey,
-      messages: await all(
-        `SELECT m.*,o.id AS mail,o.kind,o.sent,o.attempts,o.canceled FROM messages m LEFT JOIN outbox o ON o.message=m.id
-        WHERE m."user"=? AND m.deleted IS NULL ORDER BY m.id DESC LIMIT 100`,
-        user.id,
-      ),
-      devices: (await all('SELECT endpoint FROM subscriptions WHERE "user"=?', user.id)).map((s) => s.endpoint),
+      ...(await inbox(user.id)),
       latest: Object.fromEntries(
         await Promise.all(
           Object.keys(optional).map(async (key) => {
@@ -286,6 +290,7 @@ export function care(store, alerts) {
       return { ok: true };
     }
     if (path === 'subscribe') return alerts.subscribe(user.id, b);
+    if (path === 'test-push' && user.admin) return alerts.testPush(user.id, b);
     if (path === 'delete-notification' && user.admin) {
       // Preserve the event key in the outbox so recurring checks cannot reissue it.
       check(
@@ -345,18 +350,8 @@ export function care(store, alerts) {
     } else if (path === 'feedback' && !user.admin) {
       const message = field(b.message, 2000);
       check(['urgent', 'supply', 'normal'].includes(b.category), 'Choose a feedback category.');
-      const admin = await one('SELECT id FROM users WHERE admin=1');
-      if (b.category === 'normal') {
-        await run(
-          'INSERT INTO messages("user",body,created) VALUES(?,?,?)',
-          admin.id,
-          'Feedback from ' + user.name + ' — ' + message,
-          Date.now(),
-        );
-      } else {
-        const label = b.category === 'urgent' ? 'Urgent feedback' : 'Supply request';
-        await alerts.alertAdmin(b.category, label + ' from ' + user.name + ' — ' + message);
-      }
+      const label = { normal: 'Feedback', urgent: 'Urgent feedback', supply: 'Supply request' }[b.category];
+      await alerts.alertAdmin(b.category, label + ' from ' + user.name + ' — ' + message);
     } else if (path === 'remove-grocery' && user.admin) {
       // Keep the original ID and sort position reserved, even on older devices with a stale list.
       check(
@@ -414,10 +409,10 @@ export function care(store, alerts) {
           return location.begin(shift.id, 'out', b.shareLocation, user);
         });
         await alerts.checkLocations();
-        if (b.urgent && !user.admin)
+        if (notes && !user.admin)
           await alerts.alertAdmin(
-            'urgent',
-            'Urgent shift note from ' + user.name + ' — ' + notes,
+            b.urgent ? 'urgent' : 'shift_note',
+            (b.urgent ? 'Urgent shift note' : 'Shift note') + ' from ' + user.name + ' — ' + notes,
             'shift-' + shift.id,
           );
         return { entered: shift.entered, exited, kind: shift.kind, locationEnabled };
@@ -440,9 +435,9 @@ export function care(store, alerts) {
       ).map(async (s) => ({
         ...s,
         tasks: await shiftTasks(s),
-        hours: Math.floor((s.exited - s.entered + 1799999) / 3600000),
+        hours: paidHours(s),
       })),
     );
   }
-  return { state, update, report };
+  return { state, inbox, update, report };
 }

@@ -29,8 +29,10 @@ async function deliver([subscription, payload, options]) {
     if ([404, 410].includes(result.status))
       await db`delete from caretaker.subscriptions where endpoint=${subscription.endpoint} and subscription=${JSON.stringify(subscription)}`;
     else if (!result.ok) console.warn('Push rejected', result.status);
+    return result.ok;
   } catch {
     console.warn('Push provider unavailable');
+    return false;
   }
 }
 
@@ -111,6 +113,9 @@ Deno.serve(async (request) => {
         throw error;
       }
     });
+    // A manual device check can wait for provider acceptance. Normal care
+    // actions and clock events always return immediately after commit.
+    if (path === 'test-push' && deliveries.length) return json({ accepted: await deliver(deliveries[0]) });
     if (deliveries.length) EdgeRuntime.waitUntil(Promise.all(deliveries.map(deliver)));
     return json(result.data, result.status);
   } catch (error) {

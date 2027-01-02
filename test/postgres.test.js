@@ -144,4 +144,12 @@ test('PostgreSQL runs private sign-in, schedules, task records, alerts, grocery 
   await c('logout', {});
   await c('login', { last: '0153', pin: '5050' });
   assert.equal((await c('state')).announcement, null);
+  await c('feedback', { category: 'normal', message: 'Routine note' });
+  assert.equal((await a('inbox')).messages[0].kind, 'normal');
+  const monday = instant('2027-01-04', '07:15');
+  const exchange = (input) => notifications.mail.exchange('Bearer test', input, monday);
+  const { weekly } = await exchange({ weekly: true });
+  assert.equal(weekly.start, '2026-12-28');
+  await exchange({ weeklyAck: weekly.start });
+  assert.equal((await exchange({ weekly: true })).weekly, null);
 });

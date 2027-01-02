@@ -73,11 +73,26 @@ export function toast(text) {
 const apiHost = $('meta[name="caretaker-api"]')?.content || '';
 const apiRegion = $('meta[name="caretaker-region"]')?.content;
 const storageKey = 'caretaker-session';
+// One account per browser profile. Never submit a stale tab's form as a
+// different user after a sign-out or account change in another tab.
+let activeToken;
+if (apiHost) {
+  activeToken = localStorage.getItem(storageKey);
+  if (!activeToken && sessionStorage.getItem(storageKey)) {
+    activeToken = sessionStorage.getItem(storageKey);
+    localStorage.setItem(storageKey, activeToken);
+  }
+  sessionStorage.removeItem(storageKey);
+  window.addEventListener('storage', (event) => {
+    if ((event.key === storageKey || event.key === null) && localStorage.getItem(storageKey) !== activeToken)
+      location.reload();
+  });
+}
 export async function api(path, data, signal) {
   const device = localStorage.getItem('caretaker-device') || crypto.randomUUID();
   localStorage.setItem('caretaker-device', device);
   const headers = { 'X-Caretaker-Device': device };
-  const token = sessionStorage.getItem(storageKey);
+  const token = activeToken;
   if (apiHost && token) headers.Authorization = 'Bearer ' + token;
   const url = new URL(apiHost + '/api/' + path, location.origin);
   if (apiRegion) url.searchParams.set('forceFunctionRegion', apiRegion);
@@ -93,10 +108,20 @@ export async function api(path, data, signal) {
       : { headers },
   );
   const result = await res.json();
-  if (result.token) sessionStorage.setItem(storageKey, result.token);
-  if (path === 'logout' || (path.startsWith('state') && !result.user)) sessionStorage.removeItem(storageKey);
+  if (apiHost && token === activeToken && token === localStorage.getItem(storageKey)) {
+    if (result.token) {
+      activeToken = result.token;
+      localStorage.setItem(storageKey, activeToken);
+    } else if (
+      (res.ok && (path === 'logout' || (path.startsWith('state') && !result.user))) ||
+      (res.status === 401 && ui.data?.user)
+    ) {
+      localStorage.removeItem(storageKey);
+      activeToken = null;
+    }
+  }
   if (!res.ok) {
-    if (res.status === 401 && ui.data?.user) location.replace('./');
+    if (res.status === 401 && ui.data?.user) location.replace(ui.data.user.admin ? './admin.html' : './');
     throw Object.assign(new Error(result.error), { status: res.status });
   }
   return result;
@@ -275,7 +300,7 @@ export function notificationChoice(admin) {
       ? 'Get care alerts?'
       : tr('Want shift reminders?', '¿Quieres recibir recordatorios de tus turnos?'),
     description: admin
-      ? 'Get alerts about missed check-ins, location issues, urgent feedback and supply requests.'
+      ? 'Get alerts about caregiver messages, shift notes, missed check-ins, location issues and supply requests.'
       : reminderText(),
     detail: tr(
       'Use your own device. Alerts stay on after sign-out. You can turn them off anytime using the bell.',

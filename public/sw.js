@@ -13,13 +13,17 @@ async function pushText(body, notice) {
 self.addEventListener('push', (event) => {
   const { body = 'You have a new update.', notice } = event.data?.json() || {};
   event.waitUntil(
-    pushText(body, notice).then((text) =>
-      self.registration.showNotification('Caretaker', {
+    pushText(body, notice).then(async (text) => {
+      await self.registration.showNotification('Caretaker', {
         body: text,
         data: { notice },
         icon: new URL('./cats-192.png?v=cats2', self.registration.scope).href,
-      }),
-    ),
+      });
+      if (notice && self.clients) {
+        for (const tab of await self.clients.matchAll({ type: 'window', includeUncontrolled: true }))
+          if (tab.url.startsWith(self.registration.scope)) tab.postMessage({ inbox: true });
+      }
+    }),
   );
 });
 self.addEventListener('notificationclick', (event) => {

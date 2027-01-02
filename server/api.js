@@ -32,12 +32,13 @@ export async function handlers(store, options) {
     if (!get && path === 'mail') return notifications.mail.exchange(req.headers.authorization, b);
     if (!get && ['identify', 'login', 'admin-login'].includes(path)) return login.enter(path, b, req, res);
     if (!get && path === 'logout') return login.leave(req, res);
-    const user = await login.userFor(req);
+    const user = await login.userFor(req, res, get && path === 'state' && query.get('resume') === '1');
     if (path === 'state' && get) {
       if (!user) return { setup: await login.unclaimed(), keyRequired: options.secure };
       return service.state(user, query);
     }
     check(user, 'Please sign in again.', 401);
+    if (get && path === 'inbox') return service.inbox(user.id);
     if (get && path === 'location-setting' && !user.admin) return { enabled: !!user.location_enabled };
     if (get && path === 'report') {
       check(user.admin, 'Admin access required.', 403);

@@ -1,8 +1,10 @@
 name: Deliver caretaker alerts
 on:
   schedule:
-    # The hosted queue releases only alerts that are still unread after 15 minutes.
+    # Poll eligible unread alerts. Also retry weekly delivery if the Monday run was delayed.
     - cron: '2-59/5 * * * *'
+    # Monday at 7:15 AM in Arizona.
+    - cron: '15 14 * * 1'
   workflow_dispatch:
     inputs:
       verify_only:
@@ -61,23 +63,36 @@ jobs:
           const notices={
             location_outside:["Shift location alert","A clock-in or clock-out was outside the configured home radius."],
             location_missing:["Shift location missing","A clock-in or clock-out was recorded without a location."],
-            missed:["Missed check-in","A scheduled shift reached 30 minutes past its start without a check-in."],
             urgent:["Urgent feedback","A caregiver has flagged a message as urgent."],
             supply:["Supply request","A caregiver requested supplies or reported a low or empty item."]
           };
-          const {pending}=await queue({});
-          for (const {id,kind,email} of pending) {
-            const [subject,body]=notices[kind];
+          async function send(key,email,subject,text) {
             const response=await fetch("https://api.resend.com/emails",{
               method:"POST",redirect:"error",signal:AbortSignal.timeout(15000),
               headers:{"Content-Type":"application/json",Authorization:"Bearer "+RESEND_API_KEY,
-                "Idempotency-Key":"caretaker-alert-v1-"+id},
+                "Idempotency-Key":key},
               body:JSON.stringify({from:FROM_EMAIL || "Caretaker <onboarding@resend.dev>",to:[email],
-                subject:"Caretaker · "+subject,
-                text:body+"\n\nOpen the bell in Caretaker to review the details.\nhttps://ruckuslabs.co/caretaker/admin.html#alerts"})
+                subject:"Caretaker · "+subject,text})
             });
             if (!response.ok) throw Error("Email provider refused delivery ("+response.status+")");
-            await queue({ack:id});
           }
+          async function alerts() {
+            const {pending}=await queue({});
+            for (const {id,kind,email} of pending) {
+              if (!Object.hasOwn(notices,kind)) continue;
+              const [subject,body]=notices[kind];
+              await send("caretaker-alert-v1-"+id,email,subject,
+                body+"\n\nOpen the bell in Caretaker to review the details.\nhttps://ruckuslabs.co/caretaker/admin.html#alerts");
+              await queue({ack:id});
+            }
+          }
+          async function payroll() {
+            const {weekly}=await queue({weekly:true});
+            if (!weekly) return;
+            await send("caretaker-pay-v1-"+weekly.start,weekly.email,"Weekly hours & pay · "+weekly.start,weekly.text);
+            await queue({weeklyAck:weekly.start});
+          }
+          const results=await Promise.allSettled([alerts(),payroll()]);
+          for (const result of results) if(result.status==="rejected") throw result.reason;
           console.log("Queue processed.");
           JS

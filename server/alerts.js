@@ -34,6 +34,8 @@ export async function alerts(
     for (const sub of await all('SELECT * FROM subscriptions WHERE "user"=?', id)) await deliver(sub, body);
   }
   const titles = {
+    normal: 'New caregiver message',
+    shift_note: 'New shift note',
     urgent: 'Urgent feedback',
     supply: 'Supply request',
     missed: 'Missed check-in',
@@ -80,6 +82,16 @@ export async function alerts(
       id,
       JSON.stringify({ endpoint, keys }),
     );
+    return { ok: true };
+  }
+  async function testPush(id, b) {
+    const sub = await one(
+      'SELECT * FROM subscriptions WHERE endpoint=? AND "user"=?',
+      field(b.endpoint, 2000),
+      id,
+    );
+    check(sub, 'Enable notifications on this device first.', 404);
+    await deliver(sub, 'Test notification. Caretaker alerts are working on this device.');
     return { ok: true };
   }
   async function missed(now = Date.now()) {
@@ -147,5 +159,15 @@ export async function alerts(
       );
     }
   }
-  return { notify, subscribe, tick, missed, mail, alertAdmin, checkLocations, publicKey: keys.publicKey };
+  return {
+    notify,
+    subscribe,
+    testPush,
+    tick,
+    missed,
+    mail,
+    alertAdmin,
+    checkLocations,
+    publicKey: keys.publicKey,
+  };
 }

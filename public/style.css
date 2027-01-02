@@ -908,6 +908,10 @@ progress::-webkit-progress-value {
 .summary .primary {
   margin-top: 22px;
 }
+.summary .text {
+  display: flex;
+  margin: 12px auto 0;
+}
 
 /* Scheduling */
 .calendar-layout {
@@ -1700,6 +1704,20 @@ input[type='checkbox'] {
 }
 .alert {
   white-space: pre-wrap;
+}
+.push-test {
+  display: grid;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+.push-test strong {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--green);
+}
+.push-test small:empty {
+  display: none;
 }
 .admin-alert {
   border-bottom: 1px solid var(--line);

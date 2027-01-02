@@ -25,8 +25,16 @@ test('Schedule and clock reminders use Spanish and keep the Arizona day', () => 
 test('Push language applies only to caregiver reminders, even on a shared device', async () => {
   let locale = 'es',
     notification;
-  const listeners = {};
+  const listeners = {},
+    updates = [];
   globalThis.self = {
+    clients: {
+      matchAll: async () =>
+        ['caretaker/admin.html', 'unrelated/'].map((path) => ({
+          url: 'https://example.com/' + path,
+          postMessage: (value) => updates.push(value),
+        })),
+    },
     addEventListener(name, fn) {
       listeners[name] = fn;
     },
@@ -61,6 +69,7 @@ test('Push language applies only to caregiver reminders, even on a shared device
   assert.match((await push()).body, /mañana/);
   assert.equal((await push(23)).body, body);
   assert.equal(notification.data.notice, 23);
+  assert.deepEqual(updates, [{ inbox: true }]);
   locale = 'en';
   assert.equal((await push()).body, body);
   delete globalThis.caches;

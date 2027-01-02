@@ -29,7 +29,7 @@ import {
   content,
   translationStatus,
 } from './common.js';
-import { admin, loadReport, refreshShiftLabels } from './admin.js';
+import { admin, loadReport, refreshShiftLabels, reportWeek } from './admin.js';
 import { groceries } from './groceries.js';
 import {
   spanish,
@@ -202,27 +202,21 @@ Object.assign(ui.forms, {
     await ui.save('stock', b, tr('Supply updated', 'Suministro actualizado'));
   },
   async feedback(b) {
-    await ui.save(
-      'feedback',
-      b,
-      b.category === 'normal'
-        ? tr('Feedback saved', 'Comentario guardado')
-        : tr('Admin alert queued', 'Aviso al administrador en cola'),
-    );
+    await ui.save('feedback', b, tr('Message sent to the admin', 'Mensaje enviado al administrador'));
   },
   async finish(b) {
     const result = await punch('out', { shift: ui.data.active.id, notes: b.notes.trim(), urgent: !!b.urgent });
     if (!result) return;
     dialog.close();
-    await api('logout', {});
     clearInterval(timer);
-    ui.data = null;
+    ui.data.active = null;
     clearTranslations();
     header.innerHTML = brand;
     document.title = tr('Shift complete', 'Turno terminado') + ' · Caretaker';
     main.innerHTML = `<section class="card summary"><div class="circle">${icon('check')}</div><h1>${tr('Shift complete', 'Turno terminado')}</h1>
       <p>${shiftTitle(result.kind)} · ${time(result.entered)} – ${time(result.exited)}</p>
-      ${result.receipt ? `<p>${result.receipt}</p>` : ''}<h2>${duration(result.exited - result.entered)}</h2><a href="./" class="primary">${tr('Done', 'Listo')}</a></section>`;
+      ${result.receipt ? `<p>${result.receipt}</p>` : ''}<h2>${duration(result.exited - result.entered)}</h2><a href="./" class="primary">${tr('Done', 'Listo')}</a>
+      <button class="text" data-action="logout">${tr('Sign out', 'Cerrar sesión')}</button></section>`;
     setTimeout(() => location.replace('./'), 30000);
   },
 });
@@ -500,9 +494,12 @@ function draw() {
   tick();
   timer = setInterval(tick, 1000);
 }
-async function refresh(quiet = false) {
+async function refresh(quiet = false, resume = false) {
   const id = ++revision;
-  const data = await api('state' + (ui.month ? '?month=' + ui.month : ''));
+  const params = new URLSearchParams();
+  if (ui.month) params.set('month', ui.month);
+  if (resume) params.set('resume', '1');
+  const data = await api('state' + (params.size ? '?' + params : ''));
   if (id !== revision) return;
   if (ui.data?.user && ui.data.user.id !== data.user?.id) return location.reload();
   if (ui.data?.day !== data.day) choice = '';
@@ -516,6 +513,11 @@ async function refresh(quiet = false) {
   ui.data = data;
   ui.day ||= data.day;
   ui.month ||= data.day?.slice(0, 7);
+  const pay = location.hash.match(/^#pay=(20\d\d-\d\d-\d\d)$/)?.[1];
+  if (data.user?.admin && pay && Number.isFinite(Date.parse(pay))) {
+    reportWeek(pay);
+    history.replaceState(null, '', location.pathname);
+  }
   draw();
   if (!quiet && !data.user?.admin) syncPushLanguage();
   if (data.user?.admin && (location.hash === '#alerts' || /^#notice=\d+$/.test(location.hash))) {
@@ -606,7 +608,7 @@ Object.assign(ui.actions, {
         <option value="normal">${tr('Feedback', 'Comentario')}</option><option value="urgent">${tr('Urgent feedback', 'Mensaje urgente')}</option>
         <option value="supply" ${value === 'supply' ? 'selected' : ''}>${tr('Supply request', 'Solicitud de suministros')}</option></select></label>
       <label>${tr('Message', 'Mensaje')}<textarea name="message" maxlength="2000" rows="4" required></textarea></label>
-      <small>${tr('Urgent feedback and supply requests alert the admin now. If unopened after 15 minutes, we’ll also send an email.', 'Los mensajes urgentes y las solicitudes de suministros avisan al administrador de inmediato. Si no abre el aviso en 15 minutos, también recibirá un correo.')}</small>
+      <small>${tr('Every message alerts the admin. Urgent messages and supply requests also trigger an email if unopened after 15 minutes.', 'Cada mensaje avisa al administrador. Si no abre un mensaje urgente o una solicitud de suministros en 15 minutos, también recibirá un correo.')}</small>
       ${footer(tr('Send to admin', 'Enviar'))}</form>`,
     );
   },
@@ -614,9 +616,10 @@ Object.assign(ui.actions, {
     const count = ui.data.active.tasks.filter((t) => requiredTask(t) && !t.done && !t.covered).length;
     modal(
       tr('Clock out?', '¿Registrar salida?'),
-      `<form data-form="finish"><p>${count ? tr(count + ' unfinished task' + (count === 1 ? '' : 's') + ' will stay unchecked. ', count === 1 ? 'Quedará 1 tarea sin marcar. ' : `Quedarán ${count} tareas sin marcar. `) : ''}${tr('Your checklist will be saved and you’ll be signed out.', 'Se guardará tu lista de tareas y se cerrará tu sesión.')}</p>
+      `<form data-form="finish"><p>${count ? tr(count + ' unfinished task' + (count === 1 ? '' : 's') + ' will stay unchecked. ', count === 1 ? 'Quedará 1 tarea sin marcar. ' : `Quedarán ${count} tareas sin marcar. `) : ''}${tr('Your checklist will be saved. You’ll stay signed in unless you sign out.', 'Se guardará tu lista de tareas. Tu sesión seguirá abierta hasta que la cierres.')}</p>
       <label>${tr('Shift notes (optional)', 'Notas del turno (opcional)')}<textarea maxlength="3000" name="notes" rows="4" placeholder="${tr('Anything your admin should know?', '¿Algo que deba saber el administrador?')}"></textarea></label>
-      <label class="row"><input type="checkbox" name="urgent">${tr('Urgent feedback · Alert the admin', 'Urgente · Avisar al administrador')}</label>${clockControls('out')}</form>`,
+      <small>${tr('The admin gets a notification for every note.', 'El administrador recibirá un aviso por cada nota.')}</small>
+      <label class="row"><input type="checkbox" name="urgent">${tr('Mark note as urgent', 'Marcar nota como urgente')}</label>${clockControls('out')}</form>`,
     );
   },
   stock({ value }) {
@@ -632,56 +635,49 @@ Object.assign(ui.actions, {
     );
   },
   async notifications() {
+    Object.assign(ui.data, await api('inbox'));
+    updateBell();
     const reg = await registration;
-    const sub = await reg?.pushManager?.getSubscription();
-    const enabled = sub && ui.data.devices.includes(sub.endpoint);
+    const sub = await reg?.pushManager?.getSubscription().catch(() => null);
     const supported = reg?.pushManager && 'Notification' in window;
+    const enabled =
+      supported && Notification.permission === 'granted' && sub && ui.data.devices.includes(sub.endpoint);
     const alerts = ui.data.messages;
     modal(
       tr('Notifications', 'Notificaciones'),
-      `<p>${ui.data.user.admin ? 'Open each alert to review it. Missed check-ins, location alerts, urgent feedback and supply requests trigger an email if unopened after 15 minutes.' : reminderText()} ${tr('Enable only on a personal device. Alerts stay on after sign-out.', 'Activa los avisos solo en tu dispositivo personal. Seguirán activos al cerrar sesión.')}</p>
+      `<p>${ui.data.user.admin ? 'Get alerts for messages, shift notes, missed check-ins, location issues and supplies. Only urgent messages, supply requests and location alerts also trigger email after 15 minutes unread.' : reminderText()} ${tr('Enable only on a personal device. Alerts stay on after sign-out.', 'Activa los avisos solo en tu dispositivo personal. Seguirán activos al cerrar sesión.')}</p>
+      ${
+        ui.data.user.admin && supported
+          ? enabled
+            ? `<div class="push-test"><strong>${icon('circle-check')} Notifications on for this device</strong>
+        <button class="wide primary" data-action="testPush">${icon('bell-ring')} Send test notification</button>
+        <small role="status" id="test-result"></small></div>`
+            : `<p><strong>Notifications are off on this device.</strong>${Notification.permission === 'denied' ? ' Allow notifications in your device settings, then reopen Caretaker.' : ''}</p>`
+          : ''
+      }
       ${
         supported
           ? `<button class="wide secondary" data-action="push" data-value="${enabled ? 'off' : 'on'}">${icon(enabled ? 'bell-off' : 'bell-ring')}${enabled ? tr('Turn off on this device', 'Desactivar en este dispositivo') : tr('Enable notifications', 'Activar notificaciones')}</button>`
           : `<p>${tr('On iPhone or iPad, add Caretaker to your Home Screen and open it there. Other devices need a browser that supports web push.', 'En iPhone o iPad, agrega Caretaker a la pantalla de inicio y ábrelo desde allí. En otros dispositivos, usa un navegador compatible con notificaciones.')}</p>`
       }
-      <h3>${tr('Recent updates', 'Avisos recientes')}</h3>${
-        alerts
-          .map((a) => {
-            if (!ui.data.user.admin)
-              return `<div class="alert">${spanish() ? inboxText(a.body) : esc(a.body)}<small>${when(a.created)}</small></div>`;
-            const title =
-              {
-                urgent: 'Urgent feedback',
-                missed: 'Missed check-in',
-                supply: 'Supply request',
-                location_outside: 'Outside home radius',
-                location_missing: 'Location missing',
-              }[a.kind] || 'Feedback';
-            const status = a.sent
-              ? 'Email sent'
-              : a.seen
-                ? 'Opened'
-                : a.canceled
-                  ? 'Email canceled'
-                  : !a.mail
-                    ? 'Unread'
-                    : a.attempts
-                      ? 'Email pending'
-                      : 'Email at ' + time(a.created + 900000);
-            return `<div class="row admin-alert">
-              <button class="alert between" data-action="notice" data-id="${a.id}"><span>${!a.seen ? '● ' : ''}${title}<small>${when(a.created)} · ${status}</small></span>${icon('chevron-right')}</button>
-              <button class="bare round remove-alert" data-action="deleteNotice" data-id="${a.id}" aria-label="Delete ${title} notification" title="Delete notification">${icon('trash')}</button>
-            </div>`;
-          })
-          .join('') || empty(tr('You’re all caught up.', 'No hay novedades.'))
-      }`,
+      <h3>${tr('Recent updates', 'Avisos recientes')}</h3><div id="inbox">${inboxRows(alerts)}</div>`,
     );
     if (!ui.data.user.admin) {
       await api('seen', {});
       alerts.forEach((a) => (a.seen = 1));
-      $('.unread')?.classList.remove('unread');
+      updateBell();
     }
+  },
+  async testPush() {
+    const sub = await (await registration)?.pushManager?.getSubscription();
+    if (!sub) throw new Error('Enable notifications on this device first.');
+    const { accepted } = await api('test-push', { endpoint: sub.endpoint });
+    const result = $('#test-result');
+    if (result)
+      result.textContent =
+        accepted === false
+          ? 'The push service could not accept this test. Turn notifications off and back on here, then try again.'
+          : 'Test sent. If nothing appears, check your device settings and Focus mode, then turn alerts off and back on here.';
   },
   async notice({ id }) {
     let item;
@@ -699,7 +695,7 @@ Object.assign(ui.actions, {
     }
     const record = ui.data.messages.find((a) => a.id === item.id);
     if (record) record.seen = 1;
-    if (ui.data.messages.every((a) => a.seen)) $('.unread')?.classList.remove('unread');
+    updateBell();
     modal(
       'Notification',
       `<p class="note">${esc(item.body)}</p><small>${when(item.created)} · Opened</small>
@@ -791,24 +787,89 @@ document.addEventListener('submit', (e) => {
   const data = Object.fromEntries(new FormData(form));
   handle(e.submitter, () => ui.forms[form.dataset.form](data));
 });
+function inboxRows(alerts) {
+  return (
+    alerts
+      .map((a) => {
+        if (!ui.data.user.admin)
+          return `<div class="alert">${spanish() ? inboxText(a.body) : esc(a.body)}<small>${when(a.created)}</small></div>`;
+        const title =
+          {
+            normal: 'Caregiver message',
+            shift_note: 'Shift note',
+            urgent: 'Urgent feedback',
+            missed: 'Missed check-in',
+            supply: 'Supply request',
+            location_outside: 'Outside home radius',
+            location_missing: 'Location missing',
+          }[a.kind] || 'Feedback';
+        const status = a.sent
+          ? 'Email sent'
+          : a.seen
+            ? 'Opened'
+            : ['normal', 'missed', 'shift_note'].includes(a.kind)
+              ? 'Unread'
+              : a.canceled
+                ? 'Email canceled'
+                : !a.mail
+                  ? 'Unread'
+                  : a.attempts
+                    ? 'Email pending'
+                    : 'Email at ' + time(a.created + 900000);
+        return `<div class="row admin-alert">
+              <button class="alert between" data-action="notice" data-id="${a.id}"><span>${!a.seen ? '● ' : ''}${title}<small>${when(a.created)} · ${status}</small></span>${icon('chevron-right')}</button>
+              <button class="bare round remove-alert" data-action="deleteNotice" data-id="${a.id}" aria-label="Delete ${title} notification" title="Delete notification">${icon('trash')}</button>
+            </div>`;
+      })
+      .join('') || empty(tr('You’re all caught up.', 'No hay novedades.'))
+  );
+}
+function updateBell() {
+  $('[data-action="notifications"]')?.classList.toggle(
+    'unread',
+    ui.data.messages.some((m) => !m.seen),
+  );
+}
+let inboxRevision = 0;
+async function refreshInbox() {
+  const snapshot = ui.data;
+  const id = revision;
+  const request = ++inboxRevision;
+  const result = await api('inbox');
+  if (request !== inboxRevision || id !== revision || busy || snapshot !== ui.data) return;
+  const changed = JSON.stringify(result.messages) !== JSON.stringify(snapshot.messages);
+  Object.assign(ui.data, result);
+  updateBell();
+  const list = $('dialog[open] #inbox');
+  if (list && changed) list.innerHTML = inboxRows(result.messages);
+}
+let hiddenAt;
 function poll() {
-  if (
-    document.hidden ||
-    !ui.data?.user ||
-    busy ||
+  if (document.hidden) {
+    hiddenAt ??= Date.now();
+    return;
+  }
+  if (!ui.data?.user || $('.summary') || busy) return;
+  const editing =
     dialog.open ||
     ui.tab === 'lists' ||
     ui.tab === 'report' ||
-    $('input[name="title"]')?.value
-  )
-    return;
-  refresh(true).catch(() =>
+    $('input[name="title"]')?.value ||
+    document.activeElement?.matches('input,textarea,select');
+  if (editing && !ui.data.user.admin) return;
+  const returning = hiddenAt && Date.now() - hiddenAt >= 30 * 60000;
+  hiddenAt = undefined;
+  (editing ? refreshInbox() : refresh(true, returning)).catch(() =>
     toast(tr('Couldn’t refresh. Check your connection.', 'No se pudo actualizar. Revisa tu conexión.')),
   );
 }
 setInterval(poll, 30000);
 document.addEventListener('visibilitychange', poll);
 navigator.serviceWorker?.addEventListener('message', (e) => {
+  if (e.data?.inbox && ui.data?.user?.admin && !busy) {
+    refreshInbox().catch(() => {}); // The next poll retries if offline.
+    return;
+  }
   if (!Number.isSafeInteger(e.data?.notice)) return;
   if (ui.data?.user?.admin) handle(null, () => ui.actions.notice({ id: e.data.notice }));
   else location.assign('./admin.html#notice=' + e.data.notice);
@@ -816,6 +877,6 @@ navigator.serviceWorker?.addEventListener('message', (e) => {
 window.addEventListener('pageshow', (e) => {
   if (e.persisted) location.reload();
 });
-refresh().catch(() => {
+refresh(false, true).catch(() => {
   main.innerHTML = `<section class="card"><h2>${tr('Can’t reach Caretaker', 'No se pudo conectar con Caretaker')}</h2><p>${tr('Check your connection and try again.', 'Revisa tu conexión y vuelve a intentarlo.')}</p><a href="" class="primary">${tr('Reload', 'Volver a cargar')}</a></section>`;
 });

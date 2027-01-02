@@ -5,6 +5,7 @@ const derive = promisify(scrypt);
 const token = () => randomBytes(32).toString('hex');
 export const digest = (value) => createHash('sha256').update(value).digest('hex');
 const minute = 60000;
+const sessionSeconds = 30 * 24 * 3600;
 export function check(condition, message, status = 400) {
   if (!condition) throw Object.assign(new Error(message), { status });
 }
@@ -35,23 +36,40 @@ export function auth(store, options) {
   const sessionId = (req, value) => digest(value + ':' + (req.headers['x-caretaker-device'] || ''));
   // The static site runs on a separate origin. Isolate its sessions from cookies.
   const crossSite = (req) => !!options.webOrigin && req.headers.origin === options.webOrigin;
-  const key = (req) =>
-    sessionId(
-      req,
-      crossSite(req)
-        ? req.headers.authorization?.match(/^Bearer ([a-f0-9]{64})$/)?.[1] || ''
-        : (req.headers.cookie || '')
-            .split(/; */)
-            .find((c) => c.startsWith(cookieName + '='))
-            ?.split('=')[1] || '',
-    );
-  const userFor = async (req) =>
-    one(
-      `SELECT u.*,s.id AS session,s.announcement_through FROM sessions s JOIN users u ON u.id=s."user"
+  const credential = (req) =>
+    crossSite(req)
+      ? req.headers.authorization?.match(/^Bearer ([a-f0-9]{64})$/)?.[1] || ''
+      : (req.headers.cookie || '')
+          .split(/; */)
+          .find((c) => c.startsWith(cookieName + '='))
+          ?.split('=')[1] || '';
+  const key = (req) => sessionId(req, credential(req));
+  async function userFor(req, res, resume) {
+    const now = Date.now();
+    const user = await one(
+      `SELECT u.*,s.id AS session,s.expires AS session_end,s.announcement_through FROM sessions s JOIN users u ON u.id=s."user"
     WHERE s.id=? AND s.expires>? AND u.archived=0`,
       key(req),
-      Date.now(),
+      now,
     );
+    if (!user) return;
+    // Renew active devices at most once an hour, including old, still-valid sessions.
+    const expires = now + sessionSeconds * 1000;
+    if (user.session_end <= expires - 3600000) {
+      await run('UPDATE sessions SET expires=? WHERE id=?', expires, user.session);
+      if (!crossSite(req)) res.setHeader('Set-Cookie', cookie(credential(req), sessionSeconds));
+    }
+    // Reopening the app with a saved login should pick up new announcements
+    // without interrupting a shift on a background poll.
+    if (resume && !user.admin) {
+      const { latest } = await one('SELECT coalesce(max(id),0) AS latest FROM announcements');
+      if (latest > user.announcement_through) {
+        await run('UPDATE sessions SET announcement_through=? WHERE id=?', latest, user.session);
+        user.announcement_through = latest;
+      }
+    }
+    return user;
+  }
   const unclaimed = async () => !(await one('SELECT 1 FROM users WHERE admin=1'));
   async function limit(key, maximum) {
     await run('DELETE FROM limits WHERE expires<=?', Date.now());
@@ -161,17 +179,16 @@ export function auth(store, options) {
       await run('DELETE FROM limits WHERE key=?', 'pin:' + b.last);
     }
     const value = token();
-    const seconds = user.admin ? 4 * 3600 : 16 * 3600;
     await run('DELETE FROM sessions WHERE expires<=? OR id=?', Date.now(), key(req));
     await run(
       `INSERT INTO sessions(id,"user",expires,announcement_through)
       SELECT ?,?,?,coalesce(max(id),0) FROM announcements`,
       sessionId(req, value),
       user.id,
-      Date.now() + seconds * 1000,
+      Date.now() + sessionSeconds * 1000,
     );
     if (crossSite(req)) return { ok: true, token: value };
-    res.setHeader('Set-Cookie', cookie(value, seconds));
+    res.setHeader('Set-Cookie', cookie(value, sessionSeconds));
     return { ok: true };
   }
   async function leave(req, res) {
